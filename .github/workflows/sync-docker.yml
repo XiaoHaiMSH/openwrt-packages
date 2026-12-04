@@ -12,7 +12,7 @@ jobs:
   sync:
     uses: ./.github/workflows/_Sync.yml
     with:
-      upstream: https://github.com/XiaoHaiSly/luci-app-dockerman
+      upstream: https://github.com/XiaoHaiMSH/luci-app-dockerman
       packages: |
         luci-app-dockerman
         luci-lib-docker
