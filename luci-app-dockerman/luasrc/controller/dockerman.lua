@@ -39,11 +39,15 @@ function index()
 	entry({"admin", "docker", "images"}, form("dockerman/images"), _("Images"), 4).leaf=true
 	entry({"admin", "docker", "networks"}, form("dockerman/networks"), _("Networks"), 5).leaf=true
 	entry({"admin", "docker", "volumes"}, form("dockerman/volumes"), _("Volumes"), 6).leaf=true
-	entry({"admin", "docker", "events"}, call("action_events"), _("Events"), 7)
+	entry({"admin", "docker", "compose"}, form("dockerman/compose"), _("Compose"), 7).leaf=true
+	entry({"admin", "docker", "events"}, call("action_events"), _("Events"), 8)
 
 	entry({"admin", "docker", "newcontainer"}, form("dockerman/newcontainer")).leaf=true
 	entry({"admin", "docker", "newnetwork"}, form("dockerman/newnetwork")).leaf=true
 	entry({"admin", "docker", "container"}, form("dockerman/container")).leaf=true
+
+	entry({"admin", "docker", "compose", "edit"}, form("dockerman/compose_edit")).leaf = true
+	entry({"admin", "docker", "compose", "logs"}, call("action_compose_logs")).leaf = true
 
 	entry({"admin", "docker", "container_stats"}, call("action_get_container_stats")).leaf=true
 	entry({"admin", "docker", "containers_stats"}, call("action_get_containers_stats")).leaf=true
@@ -170,6 +174,30 @@ function remove_file(id)
 			success = os.remove(path)
 	end
 	list_response(nixio.fs.dirname(path), success)
+end
+
+local compose = require "luci.model.compose"
+
+-- 统一响应 JSON
+-- 校验项目名，非法返回 nil
+local compose_project_arg = function()
+	local name = luci.http.formvalue("project") or luci.http.formvalue("name") or ""
+	if not name:match("^[%w_%-%.]+$") then
+		return nil
+	end
+	return name
+end
+
+function action_compose_logs()
+	local project = compose_project_arg()
+	if not project then
+		luci.http.status(400, "invalid project name")
+		luci.http.prepare_content("text/plain")
+		luci.http.write("invalid project name")
+		return
+	end
+	local res = compose.run(project, "logs --tail=200 --no-color")
+	luci.template.render("dockerman/compose_logs", {project = project, logs = res.out or ""})
 end
 
 function action_events()

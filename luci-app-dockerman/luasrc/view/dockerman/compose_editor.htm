@@ -1,0 +1,10 @@
+<div class="cbi-value-field" style="display:block; width:100%;">
+	<textarea <%=
+		attr("id", cbid) ..
+		attr("name", cbid) ..
+		attr("class", "cbi-input-textarea") ..
+		attr("rows", self.rows or 12) ..
+		attr("style", "width:100%; font-family:'Courier New', Courier, monospace; font-size:13px;") ..
+		attr("wrap", "off")
+	%>><%=pcdata(self:cfgvalue(section) or self.default or "")%></textarea>
+</div>

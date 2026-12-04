@@ -1,0 +1,13 @@
+<%+header%>
+<h2 name="content"><%:Docker - Compose%></h2>
+<div class="cbi-section">
+	<h3><%:Compose Logs%> - <%=self.project%></h3>
+	<div id="content_syslog">
+		<textarea readonly="readonly" wrap="off" rows="<%=self.logs:cmatch('\n')+2%>" id="syslog"><%=self.logs:pcdata()%></textarea>
+	</div>
+	<div style="margin-top:1em;">
+		<input type="button" class="btn cbi-button cbi-button-neutral" value="<%:Refresh%>" onclick="location.reload()" />
+		<input type="button" class="btn cbi-button cbi-button-neutral" value="<%:Back%>" onclick="location.href='<%=luci.dispatcher.build_url("admin/docker/compose")%>'" />
+	</div>
+</div>
+<%+footer%>

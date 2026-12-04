@@ -1092,3 +1092,76 @@ msgstr "哪些接口可以访问桥接网络下的容器，请填写接口名称
 
 #~ msgid "Contaienr Info"
 #~ msgstr "容器信息"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose"
+msgstr "Compose"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose file"
+msgstr "Compose 文件"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose Logs"
+msgstr "Compose 日志"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose projects"
+msgstr "Compose 项目"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Docker - Compose"
+msgstr "Docker - Compose"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Up"
+msgstr "启动"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Down"
+msgstr "停止"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Log"
+msgstr "日志"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Refresh"
+msgstr "刷新"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Back"
+msgstr "返回"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Project"
+msgstr "项目"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Project name"
+msgstr "项目名"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "docker-compose.yml"
+msgstr "docker-compose.yml"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Manage docker compose projects on the connected docker host."
+msgstr "管理已连接 docker 主机上的 compose 项目。"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Each project lives in its own directory under the compose path with a docker-compose.yml file."
+msgstr "每个项目都存放在 compose 目录下的独立子目录中，各有一个 docker-compose.yml 文件。"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Edit the docker-compose.yml of this project."
+msgstr "编辑此项目的 docker-compose.yml。"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "docker compose / docker-compose is not installed or remote endpoint is enabled. Compose features are disabled."
+msgstr "未安装 docker compose / docker-compose，或启用了远程端点。Compose 功能已禁用。"
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Docker daemon is not running."
+msgstr "Docker 守护进程未运行。"
+

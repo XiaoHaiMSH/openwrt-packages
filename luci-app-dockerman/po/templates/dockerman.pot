@@ -1000,3 +1000,76 @@ msgid ""
 "Which interface(s) can access containers under the bridge network, fill-in "
 "Interface Name"
 msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose file"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose Logs"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Compose projects"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Docker - Compose"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Up"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Down"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Log"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Refresh"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Back"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Project"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Project name"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "docker-compose.yml"
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Manage docker compose projects on the connected docker host."
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Each project lives in its own directory under the compose path with a docker-compose.yml file."
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Edit the docker-compose.yml of this project."
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "docker compose / docker-compose is not installed or remote endpoint is enabled. Compose features are disabled."
+msgstr ""
+
+#: applications/luci-app-dockerman/luasrc/model/cbi/dockerman/compose.lua
+msgid "Docker daemon is not running."
+msgstr ""
+
