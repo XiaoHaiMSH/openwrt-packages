@@ -43,16 +43,23 @@ s = m:section(SimpleSection,
 	translate("Each project lives in its own directory under the compose path with a docker-compose.yml file."))
 s.template = "cbi/nullsection"
 
+-- 暂存表单里输入的项目名和 YAML，由各选项的 write 填入
+local form_project, form_yaml = "", ""
+
 o = s:option(Value, "_project")
 o.template = "dockerman/cbi/inlinevalue"
 o.placeholder = translate("Project name")
-o.write = function() end
+o.write = function(self, section, value)
+	form_project = (value or ""):trim()
+end
 
 o = s:option(TextValue, "_yaml")
 o.template = "dockerman/compose_editor"
 o.monospace = true
 o.rows = 12
-o.write = function() end
+o.write = function(self, section, value)
+	form_yaml = value or ""
+end
 
 o = s:option(Button, "_save")
 o.inputtitle = translate("Save")
@@ -61,12 +68,11 @@ o.inputstyle = "apply"
 o.disable = not compose_cmd
 o.forcewrite = true
 o.write = function(self, section)
-	local name = luci.http.formvalue("_project") or ""
-	local yaml = luci.http.formvalue("_yaml") or ""
-	name = name:trim()
+	local name = form_project
+	local yaml = form_yaml
 
 	if not name:match("^[%w_%-%.]+$") then
-		docker:write_status("Compose: invalid project name\n")
+		docker:write_status("Compose: invalid project name \"" .. name .. "\" (only letters, digits, _ - . are allowed)\n")
 		luci.http.redirect(luci.dispatcher.build_url("admin/docker/compose"))
 		return
 	end
