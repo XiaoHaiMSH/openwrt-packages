@@ -21,7 +21,6 @@ env:
     mosdns
     geo2txt
     hiddify-core
-    luci-lib-docker
     luci-app-dockerman
     luci-app-lucky
     luci-app-openlist2
