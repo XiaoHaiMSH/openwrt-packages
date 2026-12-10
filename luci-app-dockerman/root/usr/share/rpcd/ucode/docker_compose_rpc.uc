@@ -7,8 +7,7 @@
 //
 // The Docker Engine API has no compose endpoint, so every operation is
 // delegated to the local compose CLI. Projects live in a single base
-// directory (one sub directory per project), which keeps every file
-// operation inside a well defined area.
+// directory (one sub directory per project).
 //
 // Long running commands (up/down/pull/build/...) are detached into a job
 // which writes to a log file, so the RPC call returns immediately and the
@@ -39,13 +38,6 @@ const ALLOWED_COMMANDS = {
 	logs: true, ps: true, config: true, top: true, images: true,
 };
 
-// Commands which may run for a long time and are therefore always detached
-const ASYNC_COMMANDS = {
-	up: true, down: true, start: true, stop: true, restart: true,
-	pull: true, push: true, build: true, kill: true, pause: true,
-	unpause: true, rm: true, wait: true, create: true,
-};
-
 // Commands which benefit from plain (non TTY) progress output
 const PROGRESS_COMMANDS = { up: true, pull: true, push: true, build: true, create: true };
 
@@ -54,8 +46,10 @@ const BLOCKED_FLAGS = {
 	'-f': true, '--file': true,
 	'-p': true, '--project-name': true,
 	'--project-directory': true,
+	'--project-dir': true,
 	'--env-file': true,
 	'-o': true, '--output': true,
+	'-w': true, '--workdir': true,
 };
 
 const EXIT_MARKER = '__DM_RC__';
@@ -65,12 +59,20 @@ function shq(str) {
 	return "'" + join("'\\''", split(`${str}`, "'")) + "'";
 }
 
-function is_dir(path) {
-	return fs.lsdir(path) != null;
+function stat_type(path, follow) {
+	let st = follow ? fs.stat(path) : fs.lstat(path);
+	return st ? st.type : null;
 }
 
+// directories may be symlinks (a project is often linked to external storage)
+function is_dir(path) {
+	return stat_type(path, true) == 'directory';
+}
+
+// only regular files are readable/editable, symlinked files are rejected so
+// that the editor cannot be abused to touch arbitrary files
 function is_file(path) {
-	return fs.access(path, 'f') && !is_dir(path);
+	return stat_type(path, false) == 'file';
 }
 
 function ensure_dir(path) {
@@ -88,21 +90,23 @@ function ensure_dir(path) {
 }
 
 function rm_rf(path) {
-	// never follow symlinks out of the project directory
-	if (fs.readlink(path) != null)
+	let type = stat_type(path, false);
+
+	if (type == null)
+		return false;
+
+	// never follow symlinks
+	if (type == 'link')
 		return fs.unlink(path) != null;
 
-	if (is_dir(path)) {
+	if (type == 'directory') {
 		for (let name in (fs.lsdir(path) ?? []))
 			rm_rf(path + '/' + name);
 
 		return fs.rmdir(path) != null;
 	}
 
-	if (fs.access(path, 'f'))
-		return fs.unlink(path) != null;
-
-	return false;
+	return fs.unlink(path) != null;
 }
 
 function base_dir() {
@@ -151,17 +155,44 @@ function docker_host() {
 	return '';
 }
 
+// A project name is a single path element below the base directory. No
+// character class restrictions here - non ASCII and spaced names are fine.
 function valid_name(name) {
-	return type(name) == 'string' && match(name, /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/) != null;
+	if (type(name) != 'string' || length(name) == 0 || length(name) > 255)
+		return false;
+
+	if (index(name, '/') != -1 || index(name, '\\') != -1)
+		return false;
+
+	if (name == '.' || name == '..' || substr(name, 0, 1) == '.')
+		return false;
+
+	return true;
 }
 
 function valid_file(name) {
-	return type(name) == 'string' && match(name, /^\.?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) != null;
+	if (type(name) != 'string' || length(name) == 0 || length(name) > 255)
+		return false;
+
+	if (index(name, '/') != -1 || index(name, '\\') != -1)
+		return false;
+
+	if (name == '.' || name == '..')
+		return false;
+
+	return true;
 }
 
 function valid_job(job) {
-	return type(job) == 'string' && match(job, /^job\.[A-Za-z0-9_-]{1,32}$/) != null;
+	return type(job) == 'string' && length(job) <= 40 && match(job, /^job\.[A-Za-z0-9_-]+$/) != null;
 }
+
+// Characters which could still be interpreted by the shell. Arguments are
+// always quoted, this is an additional safety net.
+const SHELL_META = [
+	' ', '\t', '\n', '\r', '"', "'", '`', '$', '\\', '!', '*', '?', '<', '>',
+	'|', ';', '&', '(', ')', '[', ']', '{', '}', '~', '#', '^',
+];
 
 function valid_arg(arg) {
 	if (type(arg) != 'string' || length(arg) == 0 || length(arg) > 256)
@@ -170,10 +201,26 @@ function valid_arg(arg) {
 	if (index(arg, '..') != -1)
 		return false;
 
-	if (match(arg, /^-{1,2}[A-Za-z][A-Za-z0-9-]*(=[A-Za-z0-9._:@,+\/=-]*)?$/) != null)
-		return true;
+	for (let ch in SHELL_META) {
+		if (index(arg, ch) != -1)
+			return false;
+	}
 
-	return match(arg, /^[A-Za-z0-9][A-Za-z0-9._:@,+\/=-]*$/) != null;
+	if (substr(arg, 0, 1) == '-') {
+		// must look like -x or --long[=value]
+		let body = arg;
+		let eq = index(arg, '=');
+
+		if (eq != -1)
+			body = substr(arg, 0, eq);
+
+		let name = (substr(body, 0, 2) == '--') ? substr(body, 2) : substr(body, 1);
+
+		if (length(name) == 0 || match(name, /^[A-Za-z][A-Za-z0-9-]*$/) == null)
+			return false;
+	}
+
+	return true;
 }
 
 function valid_args(args) {
@@ -187,93 +234,53 @@ function valid_args(args) {
 		if (!valid_arg(arg))
 			return false;
 
-		let flag = split(arg, '=', 2)[0];
-		if (BLOCKED_FLAGS[flag])
+		if (BLOCKED_FLAGS[split(arg, '=', 2)[0]])
 			return false;
 	}
 
 	return true;
 }
 
-// Project directory, guaranteed to be a real directory below the base dir
-function project_dir(name) {
+function resolve_project(name) {
 	if (!valid_name(name))
-		return null;
+		return { error: 'Invalid project name' };
 
-	let base = base_dir();
-	let path = base + '/' + name;
+	let path = base_dir() + '/' + name;
 
 	if (!is_dir(path))
-		return null;
+		return { error: `Project directory not found: ${path}` };
 
-	let real = fs.realpath(path);
-	let real_base = fs.realpath(base);
-
-	if (!real || !real_base || index(real, real_base + '/') != 0)
-		return null;
-
-	return path;
+	return { path: path };
 }
 
-function project_file(name, file) {
-	let dir = project_dir(name);
+function resolve_file(name, file) {
+	let project = resolve_project(name);
 
-	if (!dir || !valid_file(file))
-		return null;
+	if (project.error)
+		return project;
 
-	let path = dir + '/' + file;
+	if (!valid_file(file))
+		return { error: 'Invalid file name' };
 
-	if (fs.access(path, 'f')) {
-		let real = fs.realpath(path);
-		let real_dir = fs.realpath(dir);
+	let path = project.path + '/' + file;
+	let type = stat_type(path, false);
 
-		if (!real || !real_dir || index(real, real_dir + '/') != 0)
-			return null;
-	}
+	if (type != null && type != 'file')
+		return { error: `Not a regular file: ${file}` };
 
-	return path;
+	return { path: path, exists: type == 'file' };
 }
 
 let compose_bin_cache;
 
-function compose_bin() {
-	if (compose_bin_cache != null)
-		return compose_bin_cache;
-
-	let candidates = [];
-
-	if (fs.access('/usr/bin/docker', 'x'))
-		push(candidates, 'docker compose');
-
-	if (fs.access('/usr/bin/docker-compose', 'x'))
-		push(candidates, 'docker-compose');
-
-	for (let candidate in candidates) {
-		let res = run_raw(sprintf('%s version --short', candidate));
-		if (res.code == 0) {
-			compose_bin_cache = candidate;
-			return candidate;
-		}
-	}
-
-	compose_bin_cache = false;
-
-	return false;
-}
-
-function compose_shell(tail) {
-	let bin = compose_bin();
-
-	if (!bin)
-		return null;
-
+function env_prefix() {
 	let env = 'PATH=/usr/sbin:/usr/bin:/sbin:/bin';
 	let host = docker_host();
 
 	if (host)
 		env += ' DOCKER_HOST=' + shq(host);
 
-	return sprintf('%s %s %s', env, bin, tail);
+	return env;
 }
 
 function run_raw(cmd) {
@@ -296,6 +303,33 @@ function run_raw(cmd) {
 	}
 
 	return { code: code, output: out };
+}
+
+function compose_bin() {
+	if (compose_bin_cache != null)
+		return compose_bin_cache;
+
+	for (let candidate in [ 'docker compose', 'docker-compose' ]) {
+		let res = run_raw(sprintf('%s %s version --short', env_prefix(), candidate));
+
+		if (res.code == 0) {
+			compose_bin_cache = candidate;
+			return candidate;
+		}
+	}
+
+	compose_bin_cache = false;
+
+	return false;
+}
+
+function compose_shell(tail) {
+	let bin = compose_bin();
+
+	if (!bin)
+		return null;
+
+	return sprintf('%s %s %s', env_prefix(), bin, tail);
 }
 
 function build_cmd(dir, command, args) {
@@ -391,7 +425,7 @@ const compose_methods = {
 			if (!bin)
 				return { available: false, error: 'docker compose is not installed' };
 
-			let res = run_raw(sprintf('%s version --short', bin));
+			let res = run_raw(sprintf('%s %s version --short', env_prefix(), bin));
 
 			return {
 				available: res.code == 0,
@@ -411,6 +445,7 @@ const compose_methods = {
 			ensure_dir(base);
 
 			let projects = [];
+			let real_paths = {};
 
 			for (let name in (fs.lsdir(base) ?? [])) {
 				let path = base + '/' + name;
@@ -434,6 +469,8 @@ const compose_methods = {
 					mtime: (st && st.mtime) ? st.mtime : null,
 					runtime: null,
 				});
+
+				real_paths[path] = fs.realpath(path);
 			}
 
 			let shell = compose_shell('ls --all --format json');
@@ -444,6 +481,8 @@ const compose_methods = {
 
 				if (type(entries) != 'array')
 					entries = (res.code == 0) ? parse_json_lines(res.output) : [];
+
+				let unmatched = [];
 
 				for (let entry in entries) {
 					if (!entry || type(entry) != 'object')
@@ -456,19 +495,37 @@ const compose_methods = {
 							push(config_files, file);
 					}
 
+					let attached = false;
+
 					for (let project in projects) {
-						let match_found = false;
+						let project_real = real_paths[project.path];
 
 						for (let file in config_files) {
-							if (fs.dirname(file) == project.path)
-								match_found = true;
-						}
+							let dir = fs.dirname(file);
 
-						if (match_found) {
+							if (dir == project.path || (project_real && fs.realpath(dir) == project_real)) {
+								project.runtime = {
+									name: entry.Name,
+									status: entry.Status,
+									config_files: config_files,
+								};
+								attached = true;
+							}
+						}
+					}
+
+					if (!attached)
+						push(unmatched, entry);
+				}
+
+				// fall back to matching by compose project name
+				for (let entry in unmatched) {
+					for (let project in projects) {
+						if (!project.runtime && entry.Name == project.name) {
 							project.runtime = {
 								name: entry.Name,
 								status: entry.Status,
-								config_files: config_files,
+								config_files: [],
 							};
 						}
 					}
@@ -487,20 +544,20 @@ const compose_methods = {
 		args: { name: '' },
 		call: function(request) {
 			let args = request_args(request);
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
 			let files = [];
 
-			for (let name in (fs.lsdir(dir) ?? [])) {
-				let path = dir + '/' + name;
+			for (let name in (fs.lsdir(project.path) ?? [])) {
+				let path = project.path + '/' + name;
 
 				if (!is_file(path))
 					continue;
 
-				let st = fs.stat(path);
+				let st = fs.lstat(path);
 
 				push(files, {
 					name: name,
@@ -509,7 +566,7 @@ const compose_methods = {
 				});
 			}
 
-			return { name: args.name, path: dir, files: files };
+			return { name: args.name, path: project.path, files: files };
 		}
 	},
 
@@ -517,20 +574,20 @@ const compose_methods = {
 		args: { name: '', file: '' },
 		call: function(request) {
 			let args = request_args(request);
-			let path = project_file(args.name, args.file);
+			let file = resolve_file(args.name, args.file);
 
-			if (!path)
-				return { error: 'Invalid file' };
+			if (file.error)
+				return { error: file.error };
 
-			if (!is_file(path))
-				return { error: 'File not found' };
+			if (!file.exists)
+				return { error: `File not found: ${args.file}` };
 
-			let st = fs.stat(path);
+			let st = fs.lstat(file.path);
 
 			if (st && st.size && st.size > FILE_LIMIT)
 				return { error: 'File is too large to be edited here' };
 
-			let content = fs.readfile(path);
+			let content = fs.readfile(file.path);
 
 			if (content == null)
 				return { error: 'Failed to read file' };
@@ -543,17 +600,17 @@ const compose_methods = {
 		args: { name: '', file: '', content: '' },
 		call: function(request) {
 			let args = request_args(request);
-			let path = project_file(args.name, args.file);
+			let file = resolve_file(args.name, args.file);
 
-			if (!path)
-				return { error: 'Invalid file' };
+			if (file.error)
+				return { error: file.error };
 
 			let content = `${args.content ?? ''}`;
 
 			if (length(content) > FILE_LIMIT)
 				return { error: 'File is too large' };
 
-			if (fs.writefile(path, content) == null)
+			if (fs.writefile(file.path, content) == null)
 				return { error: 'Failed to write file' };
 
 			return { name: args.name, file: args.file, written: length(content) };
@@ -573,18 +630,15 @@ const compose_methods = {
 			if (!valid_file(file))
 				return { error: 'Invalid file name' };
 
-			let base = base_dir();
-			let dir = base + '/' + args.name;
+			let dir = base_dir() + '/' + args.name;
 
 			if (fs.access(dir, 'f'))
-				return { error: 'Project already exists' };
+				return { error: `Project already exists: ${dir}` };
 
 			if (!ensure_dir(dir))
-				return { error: 'Failed to create project directory' };
+				return { error: `Failed to create project directory: ${dir}` };
 
-			let content = `${args.content ?? ''}`;
-
-			if (fs.writefile(dir + '/' + file, content) == null)
+			if (fs.writefile(dir + '/' + file, `${args.content ?? ''}`) == null)
 				return { error: 'Failed to write compose file' };
 
 			return { name: args.name, path: dir, file: file };
@@ -595,13 +649,13 @@ const compose_methods = {
 		args: { name: '' },
 		call: function(request) {
 			let args = request_args(request);
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
-			if (!rm_rf(dir))
-				return { error: 'Failed to remove project directory' };
+			if (!rm_rf(project.path))
+				return { error: `Failed to remove project directory: ${project.path}` };
 
 			return { name: args.name, removed: true };
 		}
@@ -612,21 +666,23 @@ const compose_methods = {
 		args: { name: '', all: true },
 		call: function(request) {
 			let args = request_args(request);
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
-			let cmd = build_cmd(dir, 'ps', args.all === false ? [ '--format', 'json' ] : [ '--all', '--format', 'json' ]);
+			let cmd = build_cmd(project.path, 'ps', args.all === false ? [ '--format', 'json' ] : [ '--all', '--format', 'json' ]);
 
 			if (!cmd)
 				return { error: 'docker compose is not installed' };
 
 			let res = run_raw(cmd);
+			let parsed = parse_json(res.output);
+			let containers = (type(parsed) == 'array') ? parsed : parse_json_lines(res.output);
 
 			return {
 				code: res.code,
-				containers: parse_json_lines(res.output),
+				containers: containers,
 				output: res.output,
 			};
 		}
@@ -637,10 +693,10 @@ const compose_methods = {
 		args: { name: '', mode: 'json' },
 		call: function(request) {
 			let args = request_args(request);
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
 			let modes = {
 				json: [ '--format', 'json' ],
@@ -658,7 +714,7 @@ const compose_methods = {
 			if (!modes[mode])
 				return { error: 'Invalid config mode' };
 
-			let cmd = build_cmd(dir, 'config', modes[mode]);
+			let cmd = build_cmd(project.path, 'config', modes[mode]);
 
 			if (!cmd)
 				return { error: 'docker compose is not installed' };
@@ -685,12 +741,12 @@ const compose_methods = {
 			if (err)
 				return { error: err };
 
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
-			let cmd = build_cmd(dir, args.command, args.args ?? []);
+			let cmd = build_cmd(project.path, args.command, args.args ?? []);
 
 			if (!cmd)
 				return { error: 'docker compose is not installed' };
@@ -711,12 +767,12 @@ const compose_methods = {
 			if (err)
 				return { error: err };
 
-			let dir = project_dir(args.name);
+			let project = resolve_project(args.name);
 
-			if (!dir)
-				return { error: 'Invalid project' };
+			if (project.error)
+				return { error: project.error };
 
-			let cmd = build_cmd(dir, args.command, args.args ?? []);
+			let cmd = build_cmd(project.path, args.command, args.args ?? []);
 
 			if (!cmd)
 				return { error: 'docker compose is not installed' };
@@ -743,7 +799,7 @@ const compose_methods = {
 				'rc=$?\n' +
 				'echo "$rc" > %s\n' +
 				'exit $rc\n',
-				shq(pidfile), shq(dir), shq(status), cmd, shq(status)
+				shq(pidfile), shq(project.path), shq(status), cmd, shq(status)
 			);
 
 			if (fs.writefile(script, body) == null)
@@ -830,9 +886,8 @@ const compose_methods = {
 
 			let pid = trim(fs.readfile(dir + '/pid') ?? '');
 
-			if (pid && match(pid, /^[0-9]+$/) != null) {
+			if (pid && match(pid, /^[0-9]+$/) != null)
 				run_raw(sprintf('kill -TERM -%s 2>/dev/null; kill -TERM %s 2>/dev/null', pid, pid));
-			}
 
 			return { job: args.job, cancelled: true };
 		}
@@ -853,11 +908,11 @@ if (caller != 'rpcd') {
 		print(`Usage: ${scr_name} <method> [json-args]\n`);
 		print("Available methods:\n");
 
-		for (let name, info in compose_methods) {
+		for (let name in compose_methods) {
 			let sig = name;
-			if (info && info.args) {
+			if (compose_methods[name] && compose_methods[name].args) {
 				try {
-					sig = `${sig} ${sprintf('\'%J\'', info.args)}`;
+					sig = `${sig} ${sprintf('\'%J\'', compose_methods[name].args)}`;
 				}
 				catch {
 					sig = `${sig} <args>`;

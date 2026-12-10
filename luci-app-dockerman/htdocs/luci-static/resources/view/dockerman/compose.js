@@ -331,7 +331,7 @@ return dm2.dv.extend({
 						const name = nameInput.value.trim();
 						const file = fileInput.value.trim() || 'compose.yaml';
 
-						if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+						if (!name || name === '.' || name === '..' || name.startsWith('.') || /[\/\\]/.test(name)) {
 							view.showNotification(_('New compose project'), _('Invalid project name'), 5000, 'error');
 							return;
 						}

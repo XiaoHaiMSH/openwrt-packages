@@ -12,23 +12,38 @@ LICENSE: GPLv2.0
 const COMPOSE_FILE_RE = /^(docker-)?compose(\.override)?\.ya?ml$/;
 
 return dm2.dv.extend({
+	// LuCI already url-decodes the path segments, so no decoding here
 	projectName() {
-		const requestPath = L.env.requestpath;
-		const name = requestPath[requestPath.length - 1] || '';
+		const candidates = [ L.env?.requestpath, L.env?.dispatchpath ];
 
-		try {
-			return decodeURIComponent(name);
+		for (const path of candidates) {
+			if (Array.isArray(path) && path.length) {
+				const name = path[path.length - 1];
+				if (name) return name;
+			}
 		}
-		catch {
-			return name;
-		}
+
+		const match = window.location.pathname.match(/\/compose\/([^/?#]+)/);
+
+		return match ? match[1] : '';
 	},
 
 	load() {
 		const name = this.projectName();
 		this.name = name;
 
+		if (!name) {
+			return Promise.resolve({ error: _('No project given'), projects: null });
+		}
+
 		return dm2.compose_files({ name: name }).then((files) => {
+			if (files?.error) {
+				return dm2.compose_projects().catch(() => null).then((projects) => ({
+					error: files.error,
+					projects: projects,
+				}));
+			}
+
 			const list = Array.isArray(files?.files) ? files.files : [];
 			const preferred = list.find(f => COMPOSE_FILE_RE.test(f.name))?.name || list[0]?.name || '';
 
@@ -39,21 +54,19 @@ return dm2.dv.extend({
 				dm2.compose_ps({ name: name, all: true }),
 				dm2.compose_config({ name: name, mode: 'services' }),
 				preferred ? dm2.compose_read({ name: name, file: preferred }) : Promise.resolve(null),
-			]);
+			]).then((data) => ({ data: data }));
 		});
 	},
 
-	render([files, ps, services, fileContent]) {
+	render(result) {
 		const view = this;
 		const name = this.name;
 
-		if (files?.error) {
-			return E('div', {}, [
-				E('p', {}, [files.error]),
-				E('a', { href: `${this.dockerman_url}/compose` }, [_('Back to compose projects')]),
-			]);
+		if (result?.error || !result?.data) {
+			return this.renderError(result?.error || _('Unknown error'), result?.projects);
 		}
 
+		const [files, ps, services, fileContent] = result.data;
 		const file_list = Array.isArray(files?.files) ? files.files : [];
 		const containers = Array.isArray(ps?.containers) ? ps.containers : [];
 		const declared = Array.isArray(services?.items) ? services.items : [];
@@ -88,7 +101,9 @@ return dm2.dv.extend({
 				_files: {},
 			},
 			_('Docker - Compose') + ` - ${name}`,
-			`${_('Project directory')}: <code>${files?.path || ''}</code>`);
+			`${_('Project directory')}: <code>${files?.path || ''}</code>` +
+			(ps?.error ? `<br /><b>${_('Failed to list containers')}: ${ps.error}</b>` : '') +
+			(services?.error ? `<br /><b>${_('Failed to read the compose configuration')}: ${services.error}</b>` : ''));
 
 		m.submit = false;
 		m.reset = false;
@@ -266,6 +281,35 @@ return dm2.dv.extend({
 		return m.render();
 	},
 
+	renderError(error, projects) {
+		const baseDir = projects?.dir || '';
+		const list = Array.isArray(projects?.projects) ? projects.projects : [];
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, [_('Docker - Compose')]),
+			E('div', { 'class': 'alert-message warning' }, [
+				E('p', {}, [`${_('The project could not be opened')}: ${this.name || '-'}`]),
+				E('p', {}, [E('code', {}, [String(error)])]),
+				baseDir ? E('p', {}, [`${_('Compose directory')}: `, E('code', {}, [baseDir])]) : '',
+			]),
+			E('div', {}, [
+				E('a', {
+					'class': 'cbi-button cbi-button-neutral',
+					'href': `${this.dockerman_url}/compose`,
+				}, [_('Back to compose projects')]),
+			]),
+			list.length ? E('div', { 'style': 'margin-top: 1em;' }, [
+				E('h3', {}, [_('Available projects')]),
+				E('ul', {}, list.map((project) => E('li', {}, [
+					E('a', {
+						href: `${this.dockerman_url}/compose/${encodeURIComponent(project.name)}`,
+					}, [project.name]),
+					E('span', { style: 'color:#888;' }, [` — ${project.path}`]),
+				]))),
+			]) : '',
+		]);
+	},
+
 	buildPublishers(publishers) {
 		if (!Array.isArray(publishers) || !publishers.length)
 			return '-';
@@ -438,7 +482,7 @@ return dm2.dv.extend({
 					'click': ui.createHandlerFn(view, () => {
 						const file = newFileInput.value.trim();
 
-						if (!/^\.?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(file)) {
+						if (!file || file === '.' || file === '..' || /[\/\\]/.test(file)) {
 							view.showNotification(_('Compose file'), _('Invalid file name'), 5000, 'error');
 							return;
 						}
