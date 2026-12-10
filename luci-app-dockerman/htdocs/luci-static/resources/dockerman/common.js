@@ -296,6 +296,86 @@ const volume_remove = rpc.declare({
 	params: { id: '', query: { } },
 });
 
+// Docker Compose. The compose CLI is invoked server side by the rpcd plugin,
+// so these are always plain RPC calls (no JS API equivalent exists).
+const compose_version = rpc.declare({
+	object: 'docker.compose',
+	method: 'version',
+	params: { },
+});
+
+const compose_projects = rpc.declare({
+	object: 'docker.compose',
+	method: 'projects',
+	params: { },
+});
+
+const compose_files = rpc.declare({
+	object: 'docker.compose',
+	method: 'files',
+	params: { name: '' },
+});
+
+const compose_read = rpc.declare({
+	object: 'docker.compose',
+	method: 'read',
+	params: { name: '', file: '' },
+});
+
+const compose_write = rpc.declare({
+	object: 'docker.compose',
+	method: 'write',
+	params: { name: '', file: '', content: '' },
+});
+
+const compose_create = rpc.declare({
+	object: 'docker.compose',
+	method: 'create',
+	params: { name: '', file: '', content: '' },
+});
+
+const compose_remove = rpc.declare({
+	object: 'docker.compose',
+	method: 'remove',
+	params: { name: '' },
+});
+
+const compose_ps = rpc.declare({
+	object: 'docker.compose',
+	method: 'ps',
+	params: { name: '', all: true },
+});
+
+const compose_config = rpc.declare({
+	object: 'docker.compose',
+	method: 'config',
+	params: { name: '', mode: 'json' },
+});
+
+const compose_run = rpc.declare({
+	object: 'docker.compose',
+	method: 'run',
+	params: { name: '', command: '', args: [ ] },
+});
+
+const compose_job_start = rpc.declare({
+	object: 'docker.compose',
+	method: 'job_start',
+	params: { name: '', command: '', args: [ ] },
+});
+
+const compose_job_status = rpc.declare({
+	object: 'docker.compose',
+	method: 'job_status',
+	params: { job: '' },
+});
+
+const compose_job_cancel = rpc.declare({
+	object: 'docker.compose',
+	method: 'job_cancel',
+	params: { job: '' },
+});
+
 // End docker API RPC methods
 
 const callMountPoints = rpc.declare({
@@ -1228,6 +1308,120 @@ const dv = view.extend({
 		fileInput.click();
 		document.body.removeChild(fileInput);
 	},
+
+	/**
+	 * Run a short compose command and show its output in the output frame
+	 * @param {Object} params - { name, command, args }
+	 * @param {Object} [options] - { title, showSuccess, onDone }
+	 * @returns {Promise<Object>} - the RPC result
+	 */
+	runComposeCommand(params, options = {}) {
+		const { title = _('Compose'), showSuccess = true, onDone = null } = options;
+
+		return compose_run(params).then((res) => {
+			if (!res || res.error) {
+				this.showNotification(title, res?.error || _('Operation failed'), 7000, 'error');
+				if (onDone) onDone(res, false);
+				return res;
+			}
+
+			const ok = res.code === 0;
+			this.insertOutput((res.output || '') + (ok ? '' : `\n${_('Exit code')}: ${res.code}\n`));
+
+			if (!ok)
+				this.showNotification(title, `${_('Command failed')} (${res.code})`, 7000, 'warning');
+			else if (showSuccess)
+				this.showNotification(title, _('OK'), 4000, 'success');
+
+			if (onDone) onDone(res, ok);
+
+			return res;
+		}).catch((err) => {
+			this.showNotification(title, err?.message || String(err), 7000, 'error');
+			if (onDone) onDone(null, false);
+			return null;
+		});
+	},
+
+	/**
+	 * Start a long running compose command as a detached job and stream its
+	 * output into the output frame until the job finishes
+	 * @param {Object} params - { name, command, args }
+	 * @param {Object} [options] - { title, interval, onDone }
+	 * @returns {Promise<Object|null>} - the final job status
+	 */
+	runComposeJob(params, options = {}) {
+		const { title = _('Compose'), interval = 1000, onDone = null } = options;
+		const view = this;
+		const header = `$ docker compose ${params.command} ${(params.args || []).join(' ')}\n`;
+
+		return compose_job_start(params).then((job) => {
+			if (!job || job.error) {
+				view.showNotification(title, job?.error || _('Failed to start command'), 7000, 'error');
+				if (onDone) onDone(null, false);
+				return null;
+			}
+
+			view.insertOutput(header);
+
+			return new Promise((resolve) => {
+				let timer = null;
+				let finished = false;
+
+				const finish = (st) => {
+					if (finished) return;
+					finished = true;
+
+					if (timer) {
+						clearInterval(timer);
+						timer = null;
+					}
+
+					const ok = st?.code === 0;
+					view.showNotification(
+						title,
+						ok ? _('Completed') : `${_('Command failed')} (${st?.code})`,
+						ok ? 4000 : 7000,
+						ok ? 'success' : 'warning'
+					);
+
+					if (onDone) onDone(st, ok);
+					resolve(st);
+				};
+
+				const tick = () => {
+					compose_job_status({ job: job.job }).then((st) => {
+						if (!st || st.error) {
+							view.insertOutput(header + (st?.error || _('Failed to read job status')));
+							finish({ code: -1 });
+							return;
+						}
+
+						view.insertOutput(header + (st.log || ''));
+
+						if (!st.running)
+							finish(st);
+					}).catch((err) => finish({ code: -1, log: String(err) }));
+				};
+
+				timer = setInterval(tick, interval);
+				tick();
+			});
+		}).catch((err) => {
+			view.showNotification(title, err?.message || String(err), 7000, 'error');
+			if (onDone) onDone(null, false);
+			return null;
+		});
+	},
+
+	cancelComposeJob(job) {
+		return compose_job_cancel({ job: job }).then((res) => {
+			if (res?.error)
+				this.showNotification(_('Compose'), res.error, 7000, 'error');
+
+			return res;
+		});
+	},
 });
 
 // ANSI color code converter to HTML
@@ -1453,4 +1647,17 @@ return L.Class.extend({
 	volume_list: preferApi(jsapi.volume_list, volume_list),
 	volume_prune: preferApi(jsapi.volume_prune, volume_prune),
 	volume_remove: preferApi(jsapi.volume_remove, volume_remove),
+	compose_version: compose_version,
+	compose_projects: compose_projects,
+	compose_files: compose_files,
+	compose_read: compose_read,
+	compose_write: compose_write,
+	compose_create: compose_create,
+	compose_remove: compose_remove,
+	compose_ps: compose_ps,
+	compose_config: compose_config,
+	compose_run: compose_run,
+	compose_job_start: compose_job_start,
+	compose_job_status: compose_job_status,
+	compose_job_cancel: compose_job_cancel,
 });

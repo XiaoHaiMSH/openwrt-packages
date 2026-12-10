@@ -8,6 +8,7 @@
 			},
 			"ubus": {
 				"docker": [ "df", "events", "info", "ping", "version" ],
+				"docker.compose": [ "config", "files", "job_status", "projects", "ps", "read", "run", "version" ],
 				"docker.container": [ "changes", "export", "get_archive", "info", "info_archive", "inspect", "list", "logs", "stats", "top" ],
 				"docker.exec": [ "inspect" ],
 				"docker.image": [ "get", "history", "inspect", "list", "load", "search" ],
@@ -18,11 +19,12 @@
 				"network.interface": [ "dump" ],
 				"rc": [ "init" ]
 			},
-			"uci": [ "dockerd" ]
+			"uci": [ "dockerd", "dockerman" ]
 			},
 		"write": {
 			"ubus": {
 				"docker": [ "df", "events", "info", "ping", "version" ],
+				"docker.compose": [ "config", "create", "files", "job_cancel", "job_start", "job_status", "projects", "ps", "read", "remove", "run", "version", "write" ],
 				"docker.container": [ "changes", "create", "exec", "export", "get_archive", "info", "info_archive", "inspect", "kill", "list", "logs", "pause", "prune", "put_archive", "rename", "remove", "restart", "resize", "start", "stats", "stop", "top", "unpause", "update", "ttyd_start" ],
 				"docker.exec": [ "inspect", "resize", "start" ],
 				"docker.image": [ "build", "build_prune", "create", "get", "history", "inspect", "list", "load", "prune", "push", "remove", "search", "tag" ],
@@ -30,7 +32,7 @@
 				"docker.volume": [ "create", "inspect", "list", "prune", "remove", "update" ],
 				"rc": [ "init" ]
 			},
-			"uci": [ "dockerd" ]
+			"uci": [ "dockerd", "dockerman" ]
 		}
 	}
 }

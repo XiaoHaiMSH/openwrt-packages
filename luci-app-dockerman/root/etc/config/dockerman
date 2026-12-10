@@ -1,0 +1,2 @@
+config compose 'compose'
+	option dir '/etc/docker/compose'

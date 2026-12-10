@@ -373,6 +373,29 @@
 		}
 	},
 
+	"admin/docker/compose": {
+		"title": "Compose",
+		"order": 7,
+		"action": {
+			"type": "view",
+			"path": "dockerman/compose"
+		},
+		"depends": {
+			"acl": [ "luci-app-dockerman" ]
+		}
+	},
+
+	"admin/docker/compose/*": {
+		"title_hide": "Compose",
+		"action": {
+			"type": "view",
+			"path": "dockerman/compose_project"
+		},
+		"depends": {
+			"acl": [ "luci-app-dockerman" ]
+		}
+	},
+
 	"admin/docker/docker/events": {
 		"action": {
 			"type": "function",
@@ -391,7 +414,7 @@
 
 	"admin/docker/events": {
 		"title": "Events",
-		"order": 7,
+		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "dockerman/events"

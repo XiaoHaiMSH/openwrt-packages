@@ -169,6 +169,21 @@ return L.view.extend({
 		o.password = true;
 
 
-		return m.render();
+		const m2 = new form.Map('dockerman', _('Docker - Compose'),
+			_('Settings for the Docker Compose integration.'));
+
+		let s2, o2;
+
+		s2 = m2.section(form.NamedSection, 'compose', 'compose', _('Compose projects'));
+
+		o2 = s2.option(form.DirectoryPicker, 'dir', _('Compose directory'),
+			_('Every sub directory of this directory is treated as a compose project.'));
+		o2.datatype = 'folder';
+		o2.default = '/etc/docker/compose';
+		o2.root_directory = '/';
+		o2.show_hidden = true;
+		o2.rmempty = false;
+
+		return E('div', {}, [ m.render(), m2.render() ]);
 	}
 });
