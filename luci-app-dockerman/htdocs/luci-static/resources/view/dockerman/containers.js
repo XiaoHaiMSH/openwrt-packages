@@ -286,7 +286,7 @@ return dm2.dv.extend({
 			E('button', {
 				'class': 'cbi-button cbi-button-negative remove',
 				'title': dm2.ActionTypes['remove'].i18n,
-				'click': () => view.executeDockerAction(
+				'click': () => view.confirmComposeRemove(cont) && view.executeDockerAction(
 					dm2.container_remove,
 					{id: cont.Id, query: { force: false }},
 					dm2.ActionTypes['remove'].i18n,
@@ -297,7 +297,7 @@ return dm2.dv.extend({
 			E('button', {
 				'class': 'cbi-button cbi-button-negative important remove',
 				'title': dm2.ActionTypes['force_remove'].i18n,
-				'click': () => view.executeDockerAction(
+				'click': () => view.confirmComposeRemove(cont) && view.executeDockerAction(
 					dm2.container_remove,
 					{id: cont.Id, query: { force: true }},
 					_('Force Remove'),
@@ -309,6 +309,12 @@ return dm2.dv.extend({
 		return E('td', { 
 			'class': 'td',
 		}, E('div', btns));
+	},
+
+	confirmComposeRemove(cont) {
+		const project = cont?.Labels?.['com.docker.compose.project'];
+		return !project || window.confirm(
+			_('This container is managed by Compose project "%s". The next "up" will create it again; use "Down" on the Compose page to remove the project. Remove it anyway?').format(project));
 	},
 
 	buildPortLinks(ports) {
@@ -386,6 +392,12 @@ return dm2.dv.extend({
 						E('div', { 'style': 'font-size: 0.9em; font-family: monospace; ' }, [`ID: ${shortId}`]),
 					]),
 				E('div', { 'style': 'font-size: 0.85em;' }, [`${dm2.Types['image'].i18n}: ${imageName}`]),
+				cont?.Labels?.['com.docker.compose.project']
+					? E('div', { 'style': 'font-size: 0.85em;' }, [
+						'Compose: ',
+						E('a', { href: `${this.dockerman_url}/compose` }, [cont.Labels['com.docker.compose.project']]),
+					])
+					: '',
 			])
 
 			// Just push plain data objects without UCI metadata

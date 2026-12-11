@@ -3391,3 +3391,7 @@ msgstr "原地接管（不复制）"
 #: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
 msgid "Copy mode copies the whole directory (except .git, node_modules and .dockerman). Adopt mode adds it as a managed root without copying."
 msgstr "复制模式会复制整个目录（.git、node_modules 和 .dockerman 除外）；接管模式不复制文件，而是把该目录加入受管根目录。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/containers.js:317
+msgid "This container is managed by Compose project \"%s\". The next \"up\" will create it again; use \"Down\" on the Compose page to remove the project. Remove it anyway?"
+msgstr "此容器由 Compose 项目“%s”管理。下次 up 会重新创建它；如需移除整个项目，请在 Compose 页面使用“Down”。仍要删除吗？"

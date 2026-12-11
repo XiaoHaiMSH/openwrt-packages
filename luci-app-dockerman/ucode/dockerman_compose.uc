@@ -33,6 +33,7 @@ const MAX_DIFF_BYTES    = 262144;
 const MAX_COPY_FILES    = 2000;
 const MAX_COPY_BYTES    = 52428800;
 const MAX_COPY_FILE_SIZE = 16777216;
+const URL_TIMEOUT       = 15;
 
 const DEFAULT_COMPOSE = `services:
   app:
@@ -158,6 +159,17 @@ function setsid_bin() {
 	return find_bin([ '/usr/bin/setsid', '/bin/setsid' ]);
 }
 
+// ucode's fs.popen() takes a command string, not an argv array, so every
+// argument is single-quoted here and nothing user supplied is ever parsed
+// by the shell.
+export function shell_quote(arg) {
+	return "'" + replace(`${arg}`, "'", "'\\''") + "'";
+}
+
+export function shell_join(argv) {
+	return join(' ', map(argv, shell_quote));
+}
+
 function run_capture(argv, timeout_sec) {
 	let cmd = [];
 	let tb = (timeout_sec > 0) ? timeout_bin() : null;
@@ -180,7 +192,10 @@ function run_capture(argv, timeout_sec) {
 	let code = 127;
 
 	try {
-		let proc = fs.popen(shell, 'r');
+		let proc = fs.popen(shell_join(shell), 'r');
+
+		if (!proc)
+			die(fs.error() ?? 'popen failed');
 
 		output = proc.read('all') || '';
 		code = proc.close();
@@ -261,7 +276,10 @@ function run_capture_split(argv, timeout_sec) {
 	let code = 127;
 
 	try {
-		let proc = fs.popen(shell, 'r');
+		let proc = fs.popen(shell_join(shell), 'r');
+
+		if (!proc)
+			die(fs.error() ?? 'popen failed');
 
 		output = proc.read('all') || '';
 		code = proc.close();
@@ -330,6 +348,11 @@ function clean_roots(raw) {
 			path = substr(path, 0, length(path) - 1);
 
 		if (path == '' || path == '/')
+			continue;
+
+		// Never manage projects inside system directories or via . / ..
+		if (match(path, /(^|\/)\.\.?(\/|$)/) ||
+		    match(path, /^\/(bin|dev|etc|lib|lib64|proc|rom|sbin|sys|usr|www|tmp|var)(\/|$)/))
 			continue;
 
 		if (index(roots, path) < 0)
@@ -2695,6 +2718,30 @@ export function backup_diff(args) {
 	};
 }
 
+// Hide .env values from error text that is sent back to the browser
+function redact_env(text, dir) {
+	if (!text || !dir)
+		return text;
+
+	for (let line in split(read_text(`${dir}/.env`) ?? '', '\n')) {
+		let m = match(trim(line), /^[^#=]+=(.*)$/);
+
+		if (!m)
+			continue;
+
+		let v = trim(m[1]);
+		let q = match(v, /^"(.*)"$/) || match(v, /^'(.*)'$/);
+
+		if (q)
+			v = q[1];
+
+		if (length(v) >= 4)
+			text = join('***', split(text, v));
+	}
+
+	return text;
+}
+
 function mask_config(node) {
 	if (type(node) == 'array') {
 		for (let i = 0; i < length(node); i++)
@@ -2772,7 +2819,7 @@ export function config_check(args) {
 	push(argv, 'config', '--format', 'json');
 
 	let result = run_capture_split(argv, 20);
-	let output = trim(result.error || result.output);
+	let output = redact_env(trim(result.error || result.output), info.project.dir);
 
 	if (result.code != 0) {
 		let m = match(output, /line ([0-9]+)/);
@@ -2799,7 +2846,7 @@ export function config_check(args) {
 		body: {
 			ok: true,
 			config: mask_config(config),
-			warning: trim(result.error) || null
+			warning: redact_env(trim(result.error), info.project.dir) || null
 		}
 	};
 }
@@ -4129,10 +4176,37 @@ export function project_import_url(args) {
 	let tmp = tmp_path('dockerman-url');
 	let result;
 
+	// /tmp is RAM: stop reading after MAX_EDIT_BYTES + 1 instead of
+	// downloading an arbitrarily large file first and checking afterwards.
+	//
+	// The time limit has to sit on the fetcher itself: busybox `timeout`
+	// only kills the process it started, so wrapping the whole shell would
+	// leave wget running and holding the output pipe, blocking rpcd until
+	// the download ends. 15s keeps the call below LuCI's RPC timeout.
+	let fetch = [];
+	let tb = timeout_bin();
+
+	if (tb)
+		push(fetch, tb, `${URL_TIMEOUT}`);
+
 	if (wget)
-		result = run_capture([ wget, '-q', '-O', tmp, url ], 60);
+		push(fetch, wget, '-q', '-T', `${URL_TIMEOUT}`, '-O', '-', url);
 	else
-		result = run_capture([ curl, '-fsSL', '-o', tmp, url ], 60);
+		push(fetch, curl, '-fsSL', '--connect-timeout', '10', '--max-time', `${URL_TIMEOUT}`, url);
+	let shell = [ '/bin/sh', '-c',
+		'out="$1"; max="$2"; shift 2; set -o pipefail 2>/dev/null; "$@" | head -c "$max" > "$out"',
+		'sh', tmp, `${MAX_EDIT_BYTES + 1}` ];
+
+	for (let a in fetch)
+		push(shell, a);
+
+	// No outer timeout: the fetcher carries its own (see above)
+	result = run_capture(shell, 0);
+
+	// head closing the pipe early makes the fetcher fail with SIGPIPE:
+	// that is the "too large" case, not a download error.
+	if (result.code != 0 && (fs.stat(tmp)?.size ?? 0) > MAX_EDIT_BYTES)
+		result.code = 0;
 
 	if (result.code != 0) {
 		try { fs.unlink(tmp); } catch (e) { }
@@ -4324,7 +4398,10 @@ export function schedule_set(args) {
 		ctx.set(CONFIG, sid, 'project', project);
 		ctx.set(CONFIG, sid, 'enabled', enabled ? '1' : '0');
 		ctx.set(CONFIG, sid, 'interval', `${interval}`);
-		ctx.set(CONFIG, sid, 'profiles', profiles);
+		if (length(profiles))
+			ctx.set(CONFIG, sid, 'profiles', profiles);
+		else if (ctx.get(CONFIG, sid, 'profiles') != null)
+			ctx.delete(CONFIG, sid, 'profiles');
 
 		if (ctx.get(CONFIG, sid, 'last') == null)
 			ctx.set(CONFIG, sid, 'last', '0');
@@ -4416,7 +4493,11 @@ export function run_due_updates() {
 			schedule_set_last(entry.project, now);
 			push(started, { project: entry.project, job: result.body.job });
 		}
-		else if (result.code == 404) {
+		else if (result.code != 409) {
+			// 409 = another job is running: retry next minute. Anything else
+			// (404/400/403/500) will not fix itself, so wait a full interval
+			// instead of launching a failing job every minute.
+			warn(`compose scheduler: ${entry.project}: ${result.body?.message ?? result.code}\n`);
 			schedule_set_last(entry.project, now);
 		}
 	}

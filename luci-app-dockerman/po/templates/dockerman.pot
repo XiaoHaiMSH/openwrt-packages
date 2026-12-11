@@ -3143,3 +3143,7 @@ msgstr ""
 #: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
 msgid "Copy mode copies the whole directory (except .git, node_modules and .dockerman). Adopt mode adds it as a managed root without copying."
 msgstr ""
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/containers.js:317
+msgid "This container is managed by Compose project \"%s\". The next \"up\" will create it again; use \"Down\" on the Compose page to remove the project. Remove it anyway?"
+msgstr ""

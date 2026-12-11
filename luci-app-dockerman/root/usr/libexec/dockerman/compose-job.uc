@@ -120,10 +120,16 @@ function run_command(argv) {
 	let rc = 127;
 
 	try {
-		proc = fs.popen(cmd, 'r');
+		// fs.popen() takes a string: single-quote every argument
+		proc = fs.popen(join(' ', map(cmd, (a) => "'" + replace(`${a}`, "'", "'\\''") + "'")), 'r');
 	}
 	catch (e) {
 		emit(`[failed to start command: ${e}]\n`);
+		return 127;
+	}
+
+	if (!proc) {
+		emit(`[failed to start command: ${fs.error()}]\n`);
 		return 127;
 	}
 
