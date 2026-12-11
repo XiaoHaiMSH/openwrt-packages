@@ -2433,9 +2433,6 @@ msgstr "有警告"
 #~ msgid "Reveal/hide password"
 #~ msgstr "显示/隐藏 密码"
 
-#~ msgid "Save"
-#~ msgstr "保存"
-
 #~ msgid "Set environment variables to inside the container"
 #~ msgstr "在容器内部设置环境变量"
 
@@ -2544,3 +2541,853 @@ msgstr "为 Docker 设置不走代理的地址列表（可选，英文逗号分�
 
 msgid "Example: *.test.example.com,.example.org,127.0.0.0/8"
 msgstr "示例：*.test.example.com,.example.org,127.0.0.0/8"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Compose"
+msgstr "Compose"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Failed to load Compose projects."
+msgstr "无法加载 Compose 项目。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Partial"
+msgstr "部分运行"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Not started"
+msgstr "未启动"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "External"
+msgstr "外部"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Duplicate name"
+msgstr "重名"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "No compose file"
+msgstr "无 compose 文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Unknown"
+msgstr "未知"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Up"
+msgstr "Up"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Down"
+msgstr "Down"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Preview"
+msgstr "预览"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Start the existing containers of this project"
+msgstr "启动该项目已有的容器"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Create and start the project"
+msgstr "创建并启动项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Stop the project"
+msgstr "停止项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Restart the project"
+msgstr "重启项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Recreate and start the project (up -d)"
+msgstr "重新创建并启动项目（up -d）"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Pull images and recreate the project"
+msgstr "拉取镜像并重新创建项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Remove the containers and networks of this project"
+msgstr "移除该项目的容器和网络"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Preview the up operation with --dry-run"
+msgstr "使用 --dry-run 预览 up 操作"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Open output"
+msgstr "查看输出"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Download log"
+msgstr "下载日志"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Active jobs"
+msgstr "进行中的任务"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Job"
+msgstr "任务"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Actions"
+msgstr "操作"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "No active jobs."
+msgstr "没有进行中的任务。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Compose projects"
+msgstr "Compose 项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Project"
+msgstr "项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Services"
+msgstr "服务"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Docker - Compose"
+msgstr "Docker - Compose"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Compose projects discovered via the Docker daemon and the configured project roots."
+msgstr "通过 Docker daemon 与已配置的项目根目录发现的 Compose 项目。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Compose CLI is not available. Install the docker-compose package."
+msgstr "Compose CLI 不可用，请安装 docker-compose 软件包。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "The Docker daemon is not reachable, showing projects found on disk only."
+msgstr "无法连接 Docker daemon，仅显示磁盘上发现的项目。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Project roots"
+msgstr "项目根目录"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Stop job"
+msgstr "停止任务"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Stop the running job \"%s\"?"
+msgstr "停止正在运行的任务“%s”？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Are you sure you want to remove the containers and networks of project \"%s\"?"
+msgstr "确定要移除项目“%s”的容器和网络吗？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Down project"
+msgstr "移除项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Up project"
+msgstr "启动项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Update project"
+msgstr "更新项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Start project"
+msgstr "启动项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Stop project"
+msgstr "停止项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Restart project"
+msgstr "重启项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Confirm"
+msgstr "确认"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Close"
+msgstr "关闭"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "No output"
+msgstr "无输出"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Running…"
+msgstr "运行中…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Stop this job?"
+msgstr "停止这个任务？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "The job continues in the background if you close this dialog."
+msgstr "关闭此对话框后，任务仍会在后台继续运行。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Finished successfully"
+msgstr "执行成功"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/dockerman/compose.js
+msgid "Finished with exit code %d"
+msgstr "执行结束，退出码 %d"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Edit the Compose files of this project"
+msgstr "编辑此项目的 Compose 文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Rename or clone this project"
+msgstr "重命名或克隆此项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Manage"
+msgstr "管理"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project tools"
+msgstr "项目工具"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "New project"
+msgstr "新建项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Import directory"
+msgstr "导入目录"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Convert docker run"
+msgstr "转换 docker run"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "New file name"
+msgstr "新文件名"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Loading…"
+msgstr "正在加载…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to load the file"
+msgstr "无法加载该文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Loaded %s"
+msgstr "已加载 %s"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "This file does not exist yet. Saving will create it."
+msgstr "该文件尚不存在，保存后将创建。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Saving…"
+msgstr "正在保存…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to save the file"
+msgstr "无法保存该文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Saved. The previous version was backed up as %s."
+msgstr "已保存，旧版本已备份为 %s。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Saved."
+msgstr "已保存。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Validating…"
+msgstr "正在校验…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Validation failed"
+msgstr "校验失败"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "The Compose configuration is valid."
+msgstr "Compose 配置有效。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Loading the merged configuration…"
+msgstr "正在加载合并后的配置…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to load the configuration"
+msgstr "无法加载配置"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Merged configuration loaded. Secret values are masked."
+msgstr "合并配置已加载，敏感值已隐藏。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to load the diff"
+msgstr "无法加载差异"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "No changes"
+msgstr "无变更"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Backups"
+msgstr "备份"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to load backups"
+msgstr "无法加载备份"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "No backups yet."
+msgstr "暂无备份。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Diff"
+msgstr "差异"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Restore this backup? The current file is backed up first."
+msgstr "恢复此备份？当前文件会先被备份。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to restore the backup"
+msgstr "无法恢复备份"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Backup restored."
+msgstr "备份已恢复。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Restore"
+msgstr "恢复"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete this backup?"
+msgstr "删除此备份？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to delete the backup"
+msgstr "无法删除备份"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete"
+msgstr "删除"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Invalid file name"
+msgstr "文件名无效"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete %s? A backup is created first."
+msgstr "删除 %s？会先创建备份。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to delete the file"
+msgstr "无法删除该文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "File deleted."
+msgstr "文件已删除。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Discard unsaved changes?"
+msgstr "放弃未保存的更改？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unsaved changes"
+msgstr "有未保存的更改"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Edit project"
+msgstr "编辑项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "New file"
+msgstr "新建文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete file"
+msgstr "删除文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Save"
+msgstr "保存"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Validate"
+msgstr "校验"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Merged config"
+msgstr "合并配置"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Rename this project? Running containers keep the old project name until they are recreated."
+msgstr "重命名此项目？正在运行的容器会在重新创建前保留旧项目名。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to rename the project"
+msgstr "无法重命名项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project renamed"
+msgstr "项目已重命名"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to clone the project"
+msgstr "无法克隆项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project cloned"
+msgstr "项目已克隆"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Manage project"
+msgstr "管理项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Renaming only changes the directory name. Recreate the project to apply the new name to its containers."
+msgstr "重命名只会修改目录名，需重新创建项目后新名称才会应用到容器。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "New name"
+msgstr "新名称"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Rename"
+msgstr "重命名"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Clone as"
+msgstr "克隆为"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Clone"
+msgstr "克隆"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "my-stack"
+msgstr "my-stack"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to create the project"
+msgstr "无法创建项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project created"
+msgstr "项目已创建"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "A project directory with a starter compose.yaml is created below the first configured root."
+msgstr "将在第一个配置的根目录下创建包含初始 compose.yaml 的项目目录。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project name"
+msgstr "项目名称"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to import the project"
+msgstr "无法导入项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project imported"
+msgstr "项目已导入"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Only Compose files and .env files are copied into the first configured root."
+msgstr "仅 Compose 文件与 .env 文件会被复制到第一个配置的根目录。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Source directory"
+msgstr "源目录"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project name (optional)"
+msgstr "项目名称（可选）"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to convert the command"
+msgstr "无法转换该命令"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Converted successfully."
+msgstr "转换成功。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Paste a docker run command. The generated Compose file can be reviewed before it is created."
+msgstr "粘贴 docker run 命令，创建前可先检查生成的 Compose 文件。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Convert"
+msgstr "转换"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Create project"
+msgstr "创建项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Run in background"
+msgstr "后台运行"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Rename, clone or schedule this project"
+msgstr "重命名、克隆或定时更新此项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Inspect services, ports, health and resources"
+msgstr "查看服务、端口、健康状态与资源"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Details"
+msgstr "详情"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Follow the project logs in a background job"
+msgstr "在后台任务中跟随项目日志"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete the project directory and its containers"
+msgstr "删除项目目录及其容器"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Engine jobs supported"
+msgstr "支持 Engine jobs"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Engine jobs need API 1.57+"
+msgstr "Engine jobs 需要 API 1.57+"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Docker Model supported"
+msgstr "支持 Docker Model"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Docker Model not available"
+msgstr "Docker Model 不可用"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Import URL / Git"
+msgstr "从 URL / Git 导入"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Last run: %s"
+msgstr "上次运行：%s"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Not run yet."
+msgstr "尚未运行。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to save the schedule"
+msgstr "无法保存定时设置"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Scheduled updates enabled every %d hours."
+msgstr "已启用定时更新，每 %d 小时一次。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Scheduled updates disabled."
+msgstr "已关闭定时更新。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Scheduled updates"
+msgstr "定时更新"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Enable scheduled updates"
+msgstr "启用定时更新"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Interval (hours)"
+msgstr "间隔（小时）"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Save schedule"
+msgstr "保存定时设置"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Shell"
+msgstr "Shell"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Port"
+msgstr "端口"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "This service has no running container."
+msgstr "该服务没有正在运行的容器。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Failed to start the terminal"
+msgstr "终端启动失败"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Terminal connected."
+msgstr "终端已连接。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Kill all containers of service \"%s\"?"
+msgstr "终止服务“%s”的所有容器？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Done."
+msgstr "已完成。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Replica count must be between 0 and 100."
+msgstr "副本数必须在 0 到 100 之间。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to scale the service"
+msgstr "无法扩缩容该服务"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to open the logs"
+msgstr "无法打开日志"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Start Compose watch? It runs until you stop the job and blocks other jobs of this project."
+msgstr "启动 Compose watch？它会一直运行直到手动停止，并会阻塞该项目的其他任务。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to start watch"
+msgstr "无法启动 watch"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Repository (registry/name[:tag])"
+msgstr "仓库地址（registry/name[:tag]）"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Publish this project to %s? Registry credentials must already be configured with docker login."
+msgstr "将项目发布到 %s？需要已通过 docker login 配置仓库凭据。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to publish the project"
+msgstr "无法发布项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to load the project details"
+msgstr "无法加载项目详情"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "No services found. Start the project or check its Compose file."
+msgstr "未找到服务。请先启动项目或检查 Compose 文件。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Scale"
+msgstr "扩缩容"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Terminal"
+msgstr "终端"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "No named resources."
+msgstr "没有命名资源。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Start watch"
+msgstr "启动 watch"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Publish"
+msgstr "发布"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "The Docker daemon is not reachable."
+msgstr "无法连接 Docker 守护进程。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Project details"
+msgstr "项目详情"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Refresh"
+msgstr "刷新"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete project \"%s\"? This cannot be undone."
+msgstr "删除项目“%s”？此操作不可撤销。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Deleting…"
+msgstr "正在删除…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to delete the project"
+msgstr "无法删除项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Delete project"
+msgstr "删除项目"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "The project is stopped, its containers are removed and its directory is deleted."
+msgstr "项目将被停止，容器会被移除，项目目录会被删除。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Also remove named volumes"
+msgstr "同时删除命名卷"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Also remove local images"
+msgstr "同时删除本地镜像"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Compose file URL"
+msgstr "Compose 文件 URL"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Git repository"
+msgstr "Git 仓库"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Importing…"
+msgstr "正在导入…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to import the repository"
+msgstr "无法导入仓库"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to import the Compose file"
+msgstr "无法导入 Compose 文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Source type"
+msgstr "来源类型"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "URL"
+msgstr "URL"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "A Compose URL is downloaded immediately. Git repositories are cloned in a background job (http(s) or git:// only)."
+msgstr "Compose URL 会立即下载；Git 仓库会在后台任务中克隆（仅支持 http(s) 或 git://）。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Template"
+msgstr "模板"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Container name or id"
+msgstr "容器名称或 ID"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Generating…"
+msgstr "正在生成…"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Unable to generate the Compose file"
+msgstr "无法生成 Compose 文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Generated from container %s."
+msgstr "已从容器 %s 生成。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "From container"
+msgstr "从容器生成"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Profiles"
+msgstr "配置集"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "None"
+msgstr "无"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Up with profiles"
+msgstr "使用配置集 Up"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Update with profiles"
+msgstr "使用配置集更新"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Stop containers of project \"%s\" and keep its files?"
+msgstr "停止项目“%s”的容器并保留其文件？"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Keep project files"
+msgstr "保留项目文件"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "When checked, only containers are removed; the project directory and files are kept."
+msgstr "勾选后仅移除容器，保留项目目录与文件。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Rename the project directory and its Compose project name. Stop and remove its containers first."
+msgstr "重命名项目目录及其 Compose 项目名。请先停止并移除该项目的容器。"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Copy into the project root"
+msgstr "复制到项目根目录"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Adopt in place (no copy)"
+msgstr "原地接管（不复制）"
+
+#: applications/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/compose.js
+msgid "Copy mode copies the whole directory (except .git, node_modules and .dockerman). Adopt mode adds it as a managed root without copying."
+msgstr "复制模式会复制整个目录（.git、node_modules 和 .dockerman 除外）；接管模式不复制文件，而是把该目录加入受管根目录。"

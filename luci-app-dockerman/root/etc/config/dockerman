@@ -1,2 +1,6 @@
 config compose 'compose'
-	option dir '/etc/docker/compose'
+	option enabled '1'
+	list roots '/opt/docker-compose'
+	option backup_keep '10'
+	option job_keep_hours '24'
+	option log_max_bytes '4194304'

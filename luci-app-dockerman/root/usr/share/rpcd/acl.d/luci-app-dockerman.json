@@ -8,7 +8,7 @@
 			},
 			"ubus": {
 				"docker": [ "df", "events", "info", "ping", "version" ],
-				"docker.compose": [ "config", "files", "job_status", "projects", "ps", "read", "run", "version" ],
+				"docker.compose": [ "alpha_generate", "backup_diff", "backup_read", "backups", "config", "dry_run", "file_read", "job_list", "job_status", "project", "project_detail", "projects", "run_convert", "schedule_get", "schedule_list", "services", "settings_get", "templates", "version" ],
 				"docker.container": [ "changes", "export", "get_archive", "info", "info_archive", "inspect", "list", "logs", "stats", "top" ],
 				"docker.exec": [ "inspect" ],
 				"docker.image": [ "get", "history", "inspect", "list", "load", "search" ],
@@ -24,7 +24,7 @@
 		"write": {
 			"ubus": {
 				"docker": [ "df", "events", "info", "ping", "version" ],
-				"docker.compose": [ "config", "create", "files", "job_cancel", "job_start", "job_status", "projects", "ps", "read", "remove", "run", "version", "write" ],
+				"docker.compose": [ "action", "backup_delete", "backup_restore", "file_delete", "file_write", "import_git", "import_url", "job_start", "job_stop", "project_clone", "project_create", "project_delete", "project_import", "project_rename", "schedule_set", "service_action", "settings_set" ],
 				"docker.container": [ "changes", "create", "exec", "export", "get_archive", "info", "info_archive", "inspect", "kill", "list", "logs", "pause", "prune", "put_archive", "rename", "remove", "restart", "resize", "start", "stats", "stop", "top", "unpause", "update", "ttyd_start" ],
 				"docker.exec": [ "inspect", "resize", "start" ],
 				"docker.image": [ "build", "build_prune", "create", "get", "history", "inspect", "list", "load", "prune", "push", "remove", "search", "tag" ],

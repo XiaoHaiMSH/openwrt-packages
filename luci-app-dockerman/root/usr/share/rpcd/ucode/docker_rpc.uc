@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as socket from 'socket';
 import { cursor } from 'uci';
 import * as ds from 'luci.docker_socket';
+import * as compose from 'luci.dockerman_compose';
 
 // const cmdline = fs.readfile('/proc/self/cmdline');
 // const args = split(cmdline, '\0');
@@ -455,9 +456,54 @@ const volume_methods = {
 	prune:   { args: { query: { 'filters': '' } }, call: (request) => call_docker('POST', '/volumes/prune', { query: request.args.query }) },
 };
 
+// Compose is not part of the Docker Engine API: these methods shell out to the
+// docker compose CLI on the router. Short operations stay on rpcd, long running
+// ones (up/down/update) are handed to a detached job runner.
+const compose_methods = {
+	version:        { args: {}, call: () => compose.version_info() },
+	projects:       { args: {}, call: () => compose.list_projects() },
+	project:        { args: { project: '' }, call: (request) => compose.project_info(request.args.project) },
+	action:         { args: { project: '', action: '', services: [], profiles: [] }, call: (request) => compose.project_action(request.args) },
+	dry_run:        { args: { project: '', action: '', options: {}, services: [] }, call: (request) => compose.dry_run(request.args) },
+	job_start:      { args: { project: '', action: '', options: {}, services: [] }, call: (request) => compose.start_job(request.args) },
+	job_list:       { args: { project: '' }, call: (request) => compose.job_list(request.args.project) },
+	job_status:     { args: { job: '' }, call: (request) => compose.job_status(request.args.job) },
+	job_stop:       { args: { job: '' }, call: (request) => compose.job_stop(request.args.job) },
+	settings_get:   { args: {}, call: () => compose.settings_get() },
+	settings_set:   { args: { roots: [], backup_keep: 10, job_keep_hours: 24, log_max_bytes: 4194304 }, call: (request) => compose.settings_set(request.args) },
+
+	file_read:      { args: { project: '', file: '' }, call: (request) => compose.file_read(request.args) },
+	file_write:     { args: { project: '', file: '', content: '' }, call: (request) => compose.file_write(request.args) },
+	file_delete:    { args: { project: '', file: '' }, call: (request) => compose.file_delete(request.args) },
+	backups:        { args: { project: '' }, call: (request) => compose.backup_list(request.args) },
+	backup_read:    { args: { project: '', backup: '' }, call: (request) => compose.backup_read(request.args) },
+	backup_diff:    { args: { project: '', backup: '' }, call: (request) => compose.backup_diff(request.args) },
+	backup_restore: { args: { project: '', backup: '' }, call: (request) => compose.backup_restore(request.args) },
+	backup_delete:  { args: { project: '', backup: '' }, call: (request) => compose.backup_delete(request.args) },
+	config:         { args: { project: '', profiles: [] }, call: (request) => compose.config_check(request.args) },
+	project_create: { args: { name: '', content: '', env: '' }, call: (request) => compose.project_create(request.args) },
+	project_import: { args: { path: '', name: '', mode: 'copy' }, call: (request) => compose.project_import(request.args) },
+	project_rename: { args: { project: '', name: '' }, call: (request) => compose.project_rename(request.args) },
+	project_clone:  { args: { project: '', name: '' }, call: (request) => compose.project_clone(request.args) },
+	run_convert:    { args: { command: '' }, call: (request) => compose.run_convert(request.args) },
+
+	services:       { args: { project: '' }, call: (request) => compose.project_services(request.args) },
+	service_action: { args: { project: '', service: '', action: '', profiles: [] }, call: (request) => compose.service_action(request.args) },
+	project_detail: { args: { project: '' }, call: (request) => compose.project_detail(request.args) },
+	project_delete: { args: { project: '', remove_volumes: false, remove_images: false, keep_files: false, profiles: [] }, call: (request) => compose.project_delete(request.args) },
+	templates:      { args: {}, call: () => compose.templates() },
+	import_url:     { args: { url: '', name: '' }, call: (request) => compose.project_import_url(request.args) },
+	import_git:     { args: { url: '', name: '' }, call: (request) => compose.project_import_git(request.args) },
+	schedule_list:  { args: {}, call: () => compose.schedule_list() },
+	schedule_get:   { args: { project: '' }, call: (request) => compose.schedule_get(request.args) },
+	schedule_set:   { args: { project: '', enabled: false, interval: 24, profiles: [] }, call: (request) => compose.schedule_set(request.args) },
+	alpha_generate: { args: { container: '' }, call: (request) => compose.alpha_generate(request.args) },
+};
+
 const methods = {
 	'docker': core_methods, 
 	'docker.container': container_methods,
+	'docker.compose': compose_methods,
 	'docker.exec': exec_methods,
 	'docker.image': image_methods,
 	'docker.network': network_methods,

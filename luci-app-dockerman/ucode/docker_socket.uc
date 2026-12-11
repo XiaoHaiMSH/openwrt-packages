@@ -85,3 +85,40 @@ export function get_socket_dest() {
 
 	return sock_addr;
 };
+
+
+/**
+ * Get a Docker CLI compatible endpoint specification (-H argument) from uci.
+ *
+ * Bind addresses (0.0.0.0, [::]) are translated to loopback addresses since
+ * the CLI is expected to connect to the local daemon.
+ */
+export function get_docker_host() {
+	const ctx = cursor();
+	let entry = ctx.get_first('dockerd', 'globals', 'hosts')?.[0] || '/var/run/docker.sock';
+	ctx.unload();
+
+	entry = trim(entry);
+
+	if (index(entry, '://') == -1)
+		return 'unix://' + entry;
+
+	let proto = lc(split(entry, '://', 2)[0]);
+	let addr = split(entry, '://', 2)[1] ?? '';
+
+	if (proto == 'unix')
+		return 'unix://' + addr;
+
+	if (proto == 'tcp' || proto == 'tcp6' || proto == 'inet' || proto == 'inet6') {
+		addr = replace(addr, '0.0.0.0', '127.0.0.1');
+
+		if (addr == '[::]' || addr == '::')
+			addr = '[::1]';
+		else if (index(addr, '[::]:') == 0)
+			addr = '[::1]' + substr(addr, 4);
+
+		return proto + '://' + addr;
+	}
+
+	return entry;
+};
