@@ -20,13 +20,11 @@ env:
     openlist2
     mosdns
     geo2txt
-    hiddify-core
     luci-app-dockerman
     luci-app-lucky
     luci-app-openlist2
     luci-app-mosdns
     luci-app-adguardhome
-    luci-app-homeproxy
 
 jobs:
   build-packages:
