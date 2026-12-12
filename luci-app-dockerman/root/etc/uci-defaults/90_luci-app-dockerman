@@ -1,0 +1,19 @@
+#!/bin/sh
+
+# uhttpd kills CGI requests after a short timeout by default, which breaks
+# long running docker operations (image pull/load, container export, system df).
+# Raise it once at install time.
+
+[ -f /etc/config/uhttpd ] || exit 0
+
+. /lib/functions.sh
+
+current=$(uci -q get uhttpd.main.script_timeout)
+
+if [ -z "$current" ] || [ "$current" -lt 3600 ]; then
+	uci -q set uhttpd.main.script_timeout='3600'
+	uci -q commit uhttpd
+	/etc/init.d/uhttpd reload >/dev/null 2>&1
+fi
+
+exit 0

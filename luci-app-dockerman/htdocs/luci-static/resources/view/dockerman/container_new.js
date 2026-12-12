@@ -27,7 +27,11 @@ return dm2.dv.extend({
 
 		const promises = [
 			dm2.image_list().then(images => {
-				return images.body || [];
+				if (this.isDaemonDown(images)) {
+					this.daemonDown = true;
+					this.daemonDownResponse = images;
+				}
+				return Array.isArray(images.body) ? images.body : [];
 			}),
 			dm2.network_list().then(networks => {
 				return networks.body || [];
@@ -56,6 +60,8 @@ return dm2.dv.extend({
 
 	render([image_list, network_list, volume_list, cpus_mem]) {
 		this.volumes = volume_list;
+		this.image_list = Array.isArray(image_list) ? image_list : [];
+		this.network_list = Array.isArray(network_list) ? network_list : [];
 		const view = this; // Capture the view context
 
 		// Load duplicate container config if available
@@ -212,6 +218,19 @@ return dm2.dv.extend({
 		o = s.option(form.Value, 'name', _('Container Name'),
 			_('Name of the container that can be selected during container creation'));
 		o.rmempty = true;
+
+		/* Resolve CLI: paste a `docker run` line and prefill the form. */
+		o = s.option(form.DummyValue, '_resolve_cli', _('Resolve CLI'),
+			_('Paste a "docker run" or "docker create" command line to fill this form automatically.'));
+		o.rawhtml = true;
+		o.render = L.bind(function() {
+			return E('div', { 'class': 'cbi-value-field' }, [
+				E('button', {
+					'class': 'cbi-button cbi-button-action',
+					'click': L.bind(this.showResolveCliDialog, this)
+				}, [_('Command line')])
+			]);
+		}, this);
 
 		o = s.option(form.Flag, 'interactive', _('Interactive (-i)'));
 		o.rmempty = true;
@@ -759,8 +778,195 @@ return dm2.dv.extend({
 
 		this.map = m;
 
-		return m.render();
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				const wrapper = E('div', {}, [
+					this.buildDaemonDownBanner(this.daemonDownResponse),
+					rendered
+				]);
+				this.disableControls(wrapper);
+				return wrapper;
+			}
+			return rendered;
+		});
 
+	},
+
+	/**
+	 * Prompt for a `docker run` command line and prefill the form with the
+	 * parsed result. Ported from the Lua version's Resolve CLI feature.
+	 */
+	showResolveCliDialog(ev) {
+		ev?.preventDefault();
+
+		const view = this;
+		const status = E('p', { 'style': 'color:#c00; min-height:1.2em;' }, '');
+
+		const textarea = E('textarea', {
+			'class': 'cbi-input-textarea',
+			'rows': '12',
+			'style': 'width:100%; font-family:monospace; font-size:12px;',
+			'placeholder': 'docker run -d --name web -p 8080:80 -v /data:/usr/share/nginx/html --restart=always nginx:latest'
+		}, '');
+
+		const apply = () => {
+			const raw = textarea.value || '';
+
+			if (!raw.trim()) {
+				status.textContent = _('Command line is empty');
+				return;
+			}
+
+			let parsed;
+			try {
+				parsed = view.parseDockerCli(raw);
+			} catch (err) {
+				status.textContent = err?.message || _('Could not parse the command line');
+				return;
+			}
+
+			view.applyCliConfig(parsed)
+				.then(() => {
+					ui.hideModal();
+					view.showNotification(_('Resolve CLI'), _('Form filled from the command line'), 4000, 'success');
+				})
+				.catch((err) => {
+					status.textContent = err?.message || _('Could not apply the command line');
+				});
+		};
+
+		ui.showModal(_('Resolve CLI'), [
+			E('p', {}, _('Paste a "docker run" or "docker create" command line. Supported options are mapped onto this form.')),
+			textarea,
+			status,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', { 'class': 'cbi-button cbi-button-positive', 'click': apply }, [_('Apply')])
+			])
+		]);
+	},
+
+	/**
+	 * Merge a parsed command line into the form data and re-render.
+	 *
+	 * @param {Object} config - output of parseDockerCli()
+	 * @returns {Promise}
+	 */
+	applyCliConfig(config) {
+		const map = this.map;
+
+		if (!map)
+			return Promise.reject(new Error(_('Form is not ready yet.')));
+
+		const image_list = this.image_list || [];
+		const network_list = this.network_list || [];
+
+		/* Map an image reference onto the option value used by the image list.
+		   The select is keyed by image id, but a pasted command line only knows
+		   a tag, so resolve tag -> id and keep the reference when unknown. */
+		const resolveImage = (ref) => {
+			if (!ref) return '';
+
+			const with_tag = ref.includes(':') ? ref : `${ref}:latest`;
+			const found = image_list.find(img =>
+				Array.isArray(img?.RepoTags) && img.RepoTags.includes(with_tag));
+			if (found) return found.Id;
+
+			const loose = image_list.find(img =>
+				Array.isArray(img?.RepoTags)
+				&& img.RepoTags.some(t => t?.split(':')[0] === ref.split(':')[0]));
+			if (loose) return loose.Id;
+
+			return ref;
+		};
+
+		const resolveNetwork = (name) => {
+			if (!name) return '';
+			if (['bridge', 'host', 'none'].includes(name)) return name;
+			const found = network_list.find(n => n?.Name === name);
+			return found ? found.Name : name;
+		};
+
+		return map.parse()
+			.then(() => {
+				const data = map.data;
+
+				const set = (opt, value) => {
+					if (value === undefined || value === null || value === '')
+						return;
+					data.set('json', 'container', opt, value);
+				};
+
+				set('name', config.name);
+				set('image', resolveImage(config.image));
+				set('network', resolveNetwork(config.network));
+				set('hostname', config.hostname);
+				set('user', config.user);
+				set('command', config.command);
+				set('restart_policy', config.restart);
+				set('log_driver', config.log_driver);
+				set('ipv4', config.ip);
+				set('ipv6', config.ip6);
+
+				/* Flags arrive as booleans from the tokenizer. */
+				if (config.interactive) set('interactive', 1);
+				if (config.tty) set('tty', 1);
+				if (config.privileged) set('privileged', 1);
+				if (config.publish_all) set('publish_all', 1);
+
+				/* List valued options. */
+				const lists = {
+					env: 'env',
+					publish: 'publish',
+					volume: 'volume',
+					device: 'device',
+					tmpfs: 'tmpfs',
+					dns: 'dns',
+					link: 'link',
+					cap_add: 'cap_add',
+					network_alias: 'network_aliases',
+				};
+
+				for (const [from, to] of Object.entries(lists)) {
+					const value = config[from];
+
+					if (!value) continue;
+
+					if (Array.isArray(value))
+						set(to, value);
+					else
+						set(to, [value]);
+				}
+
+				/* sysctl arrives as key=value pairs; the form wants key:value. */
+				if (Array.isArray(config.sysctl)) {
+					set('sysctl', config.sysctl.map(entry => {
+						const eq = String(entry).indexOf('=');
+						return eq > 0
+							? `${entry.slice(0, eq)}:${entry.slice(eq + 1)}`
+							: String(entry);
+					}));
+				}
+
+				/* log-opt arrives as key=value, the form stores it the same way. */
+				if (Array.isArray(config.log_opt))
+					set('log_opt', config.log_opt);
+
+				if (config.memory) set('memory', config.memory);
+				if (config.memory_reservation) set('memory_reservation', config.memory_reservation);
+				if (config.cpus) set('cpus', config.cpus);
+				if (config.cpu_shares) set('cpu_shares', config.cpu_shares);
+				if (config.cpu_period) set('cpu_period', config.cpu_period);
+				if (config.cpu_quota) set('cpu_quota', config.cpu_quota);
+				if (config.blkio_weight) set('blkio_weight', config.blkio_weight);
+
+				/* Anything advanced in the command line should reveal the
+				   advanced section so the user can see what was filled in. */
+				data.set('json', 'container', 'advanced', 1);
+
+				return map.render();
+			});
 	},
 
 	handleSave(ev) {

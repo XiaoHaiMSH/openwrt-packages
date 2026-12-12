@@ -22,12 +22,11 @@ return dm2.dv.extend({
 	},
 
 	render([images, containers]) {
-		if (images?.code !== 200) {
-			return E('div', {}, [ images.body.message ]);
-		}
+		/* Keep the page and disable its controls when the daemon is stopped. */
+		this.daemonDown = this.isDaemonDown(images);
 
-		let image_list = this.getImagesTable(images.body);
-		let container_list = containers.body;
+		let image_list = this.daemonDown || !Array.isArray(images?.body) ? [] : this.getImagesTable(images.body);
+		let container_list = this.daemonDown || !Array.isArray(containers?.body) ? [] : containers.body;
 		const view = this; // Capture the view context
 		view.selectedImages = {};
 
@@ -47,8 +46,14 @@ return dm2.dv.extend({
 		const refresh = () => {
 			if (pollPending) return pollPending;
 			pollPending = view.load().then(([images2, containers2]) => {
-				image_list = view.getImagesTable(images2.body);
-				container_list = containers2.body;
+				/* The daemon may have been stopped between two polls. */
+				if (view.isDaemonDown(images2)) {
+					image_list = [];
+					container_list = [];
+				} else {
+					image_list = view.getImagesTable(images2.body);
+					container_list = Array.isArray(containers2?.body) ? containers2.body : [];
+				}
 				m.data = new m.data.constructor({ image: image_list, pull: {}, push: {}, build: {}, import: {}, prune: {} });
 
 				const size_total = calculateSizeTotal();
@@ -682,9 +687,16 @@ return dm2.dv.extend({
 
 		this.insertOutputFrame(s, m);
 
-		poll.add(L.bind(() => { refresh(); }, this), 10);
+		if (!this.daemonDown)
+			poll.add(L.bind(() => { refresh(); }, this), 10);
 
-		return m.render();
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				rendered.insertBefore(this.buildDaemonDownBanner(images), rendered.firstChild);
+				this.disableControls(rendered);
+			}
+			return rendered;
+		});
 	},
 
 	handleFileUpload() {

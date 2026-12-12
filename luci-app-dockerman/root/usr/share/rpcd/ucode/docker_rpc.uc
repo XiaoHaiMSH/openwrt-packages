@@ -305,6 +305,471 @@ function call_docker(method, path, options) {
 	};
 };
 
+/* ---------------------------------------------------------------------------
+ * Container exec helpers
+ *
+ * These run a command inside a container and collect its stdout/stderr. They
+ * are used by the container file manager (which needs a real directory
+ * listing) and by the upgrade path (which needs to know if a container has a
+ * shell at all).
+ * ------------------------------------------------------------------------- */
+
+function exec_create_start(id, cmd) {
+	const create = call_docker('POST', `/containers/${id}/exec`, {
+		payload: {
+			AttachStdout: true,
+			AttachStderr: true,
+			Tty: false,
+			Cmd: cmd
+		}
+	});
+
+	if (!create || create.code < 200 || create.code >= 300) {
+		return {
+			code: create ? create.code : 500,
+			output: '',
+			message: (create && create.body && create.body.message) || 'exec create failed'
+		};
+	}
+
+	const exec_id = create.body && create.body.Id;
+	if (!exec_id) {
+		return { code: 500, output: '', message: 'docker returned no exec id' };
+	}
+
+	const start = call_docker('POST', `/exec/${exec_id}/start`, {
+		payload: { Detach: false, Tty: false }
+	});
+
+	let output = '';
+
+	/* Non-tty exec responses are multiplexed: an array of
+	   { type: 0|1|2, payload: '...' } frames. */
+	if (start && type(start.body) === 'array') {
+		for (let frame in start.body) {
+			if (frame && frame.payload != null)
+				output += frame.payload;
+		}
+	}
+	else if (start && type(start.body) === 'string') {
+		output = start.body;
+	}
+
+	const inspect = call_docker('GET', `/exec/${exec_id}/json`);
+	const exitcode = (inspect && inspect.body && inspect.body.ExitCode != null)
+		? inspect.body.ExitCode : null;
+
+	return {
+		code: (start && start.code) ? start.code : 500,
+		output: output,
+		exitcode: exitcode,
+		message: (start && start.code >= 300 && start.body && start.body.message) || null
+	};
+}
+
+/* Quote a string for safe inclusion in a single-quoted POSIX shell word. */
+function sh_quote(value) {
+	return `'${replace(`${value}`, /'/, `'\\''`)}'`;
+}
+
+/* Split an image reference into repository and tag/digest. */
+function split_image_ref(image_ref) {
+	let ref = `${image_ref}`;
+	const at = rindex(ref, '@');
+
+	if (at > 0)
+		return { repo: substr(ref, 0, at), tag: substr(ref, at + 1) };
+
+	const colon = rindex(ref, ':');
+	const slash = rindex(ref, '/');
+
+	if (colon > slash && colon > 0)
+		return { repo: substr(ref, 0, colon), tag: substr(ref, colon + 1) };
+
+	return { repo: ref, tag: 'latest' };
+}
+
+/* Build a sortable timestamp suffix (YYYYMMDDHHMMSS) from an epoch. */
+function timestamp_suffix(epoch) {
+	const t = (epoch != null) ? epoch : time();
+	/* ucode has no strftime; derive the fields from the epoch instead. */
+	const days = int(t / 86400);
+	const secs = t - days * 86400;
+
+	let year = 1970;
+	let remaining = days;
+
+	while (true) {
+		const leap = (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
+		const len = leap ? 366 : 365;
+		if (remaining < len) break;
+		remaining -= len;
+		year++;
+	}
+
+	const month_len = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+	const leap = (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
+	if (leap) month_len[1] = 29;
+
+	let month = 1;
+	for (let i = 0; i < 12; i++) {
+		if (remaining < month_len[i]) break;
+		remaining -= month_len[i];
+		month++;
+	}
+
+	const day = remaining + 1;
+	const hh = int(secs / 3600);
+	const mm = int((secs - hh * 3600) / 60);
+	const ss = secs - hh * 3600 - mm * 60;
+
+	const pad = (v, w) => {
+		let out = `${v}`;
+		while (length(out) < w) out = '0' + out;
+		return out;
+	};
+
+	return `${pad(year, 4)}${pad(month, 2)}${pad(day, 2)}${pad(hh, 2)}${pad(mm, 2)}${pad(ss, 2)}`;
+}
+
+/* ---------------------------------------------------------------------------
+ * Container exec helpers shared by the file manager and the upgrade path.
+ * ------------------------------------------------------------------------- */
+
+/* Run a shell command inside a container, trying the usual shells in turn
+   because a minimal image may only ship one of them. */
+function container_shell_exec(id, script) {
+	const shells = ['/bin/sh', '/bin/ash', '/bin/bash'];
+	let last = null;
+
+	for (let shell in shells) {
+		const res = exec_create_start(id, [shell, '-c', script]);
+		last = res;
+
+		/* A missing shell shows up as a start failure with no output. */
+		if (res.exitcode !== null || res.output)
+			return res;
+	}
+
+	return last || { code: 500, output: '', exitcode: null, message: 'no shell available' };
+}
+
+/* ---------------------------------------------------------------------------
+ * Container upgrade: pull the tag the container was created from, rebuild the
+ * container with its existing configuration, start it, and leave the previous
+ * container behind under a *_old_<epoch> name so it can be restored by hand.
+ * ------------------------------------------------------------------------- */
+
+function container_upgrade(request) {
+	const id = (request && request.args && request.args.id) || '';
+
+	if (!id)
+		return { code: 400, body: { message: 'Missing container id' } };
+
+	const steps = [];
+	const log = (msg) => push(steps, msg);
+
+	const info_res = call_docker('GET', `/containers/${id}/json`);
+	if (!info_res || info_res.code !== 200) {
+		return {
+			code: (info_res && info_res.code) || 500,
+			body: { message: (info_res && info_res.body && info_res.body.message) || 'inspect failed', steps: steps }
+		};
+	}
+
+	const info = info_res.body || {};
+	const container_name = replace(`${info.Name || ''}`, /^\//, '');
+	const image_ref = (info.Config && info.Config.Image) || '';
+
+	if (!container_name)
+		return { code: 500, body: { message: 'Container has no name', steps: steps } };
+
+	if (!image_ref)
+		return { code: 500, body: { message: 'Container has no image reference', steps: steps } };
+
+	const old_image_id = info.Image || '';
+	const ref = split_image_ref(image_ref);
+
+	log(`Pulling ${ref.repo}:${ref.tag}`);
+
+	const pull = call_docker('POST', '/images/create', {
+		query: { fromImage: ref.repo, tag: ref.tag }
+	});
+
+	if (!pull || pull.code !== 200) {
+		const msg = (pull && pull.body && (pull.body.message || pull.body.error)) || 'image pull failed';
+		log(`Pull failed: ${msg}`);
+		return { code: (pull && pull.code) || 500, body: { message: msg, steps: steps } };
+	}
+
+	const img_res = call_docker('GET', `/images/${ref.repo}:${ref.tag}/json`);
+	if (!img_res || img_res.code !== 200) {
+		log('Could not inspect the pulled image');
+		return { code: 500, body: { message: 'Could not inspect the pulled image', steps: steps } };
+	}
+
+	const new_image_id = (img_res.body && img_res.body.Id) || '';
+
+	if (new_image_id && old_image_id && new_image_id === old_image_id) {
+		log('Already up to date');
+		return { code: 304, body: { message: 'Already up to date', steps: steps } };
+	}
+
+	/* Copy the live configuration into a create body.
+	   Only the fields /containers/create accepts are kept; everything else
+	   (Id, Name, State, NetworkSettings, Mounts, ImageID, ...) would be
+	   rejected or silently ignored by the daemon. */
+	const CREATE_KEYS = [
+		'Hostname', 'Domainname', 'User', 'AttachStdin', 'AttachStdout',
+		'AttachStderr', 'Tty', 'OpenStdin', 'StdinOnce', 'Env', 'Cmd',
+		'Entrypoint', 'Image', 'Labels', 'Volumes', 'WorkingDir', 'ExposedPorts',
+		'StopSignal', 'StopTimeout', 'Healthcheck', 'OnBuild', 'Shell'
+	];
+
+	const create_config = {};
+	const src_config = info.Config || {};
+
+	for (let k in CREATE_KEYS) {
+		const key = CREATE_KEYS[k];
+		if (src_config[key] !== undefined && src_config[key] !== null)
+			create_config[key] = src_config[key];
+	}
+
+	/* HostConfig is copied verbatim except NetworkMode, which is recomputed
+	   from the actual network attachments below. */
+	const host_config = {};
+	const src_host = info.HostConfig || {};
+
+	for (let k, v in src_host) {
+		if (k === 'NetworkMode')
+			continue;
+		host_config[k] = v;
+	}
+
+	/* Networks: the first user defined network becomes the primary endpoint,
+	   the rest are attached after create. */
+	const nets = (info.NetworkSettings && info.NetworkSettings.Networks) || {};
+	const endpoints = {};
+	const extra_nets = [];
+	let primary = null;
+
+	for (let net_name, cfg in nets) {
+		if (net_name === 'bridge' || net_name === 'host' || net_name === 'none')
+			continue;
+
+		const ep = {};
+
+		if (cfg && cfg.Aliases) ep.Aliases = cfg.Aliases;
+		if (cfg && cfg.IPAMConfig) ep.IPAMConfig = cfg.IPAMConfig;
+		if (cfg && cfg.Links) ep.Links = cfg.Links;
+		if (cfg && cfg.MacAddress) ep.MacAddress = cfg.MacAddress;
+
+		if (primary === null) {
+			primary = net_name;
+			endpoints[net_name] = ep;
+		}
+		else {
+			push(extra_nets, { name: net_name, ep: ep });
+		}
+	}
+
+	if (primary !== null)
+		host_config.NetworkMode = primary;
+
+	/* Rebuild named volumes and binds from the inspected mounts when the
+	   original HostConfig did not carry a Mounts array. */
+	if (!host_config.Mounts && info.Mounts) {
+		const mounts = [];
+
+		for (let mnt in info.Mounts) {
+			if (!mnt || !mnt.Type || !mnt.Destination)
+				continue;
+
+			const m = { Type: mnt.Type, Target: mnt.Destination };
+
+			if (mnt.Type === 'volume') {
+				m.Source = mnt.Name || mnt.Source;
+			}
+			else if (mnt.Type === 'bind') {
+				m.Source = mnt.Source;
+				if (mnt.Propagation)
+					m.BindOptions = { Propagation: mnt.Propagation };
+			}
+			else {
+				continue;
+			}
+
+			m.ReadOnly = (mnt.RW === false);
+			push(mounts, m);
+		}
+
+		if (length(mounts))
+			host_config.Mounts = mounts;
+	}
+
+	create_config.HostConfig = host_config;
+
+	if (length(endpoints))
+		create_config.NetworkingConfig = { EndpointsConfig: endpoints };
+
+	const old_name = `${container_name}_old_${timestamp_suffix()}`;
+
+	log(`Renaming ${container_name} to ${old_name}`);
+
+	const rename_res = call_docker('POST', `/containers/${id}/rename`, {
+		query: { name: old_name }
+	});
+
+	if (!rename_res || rename_res.code >= 300) {
+		const msg = (rename_res && rename_res.body && rename_res.body.message) || 'rename failed';
+		log(`Rename failed: ${msg}`);
+		return { code: (rename_res && rename_res.code) || 500, body: { message: msg, steps: steps } };
+	}
+
+	log(`Creating ${container_name}`);
+
+	const create_res = call_docker('POST', '/containers/create', {
+		query: { name: container_name },
+		payload: create_config
+	});
+
+	if (!create_res || create_res.code >= 300) {
+		const msg = (create_res && create_res.body && create_res.body.message) || 'create failed';
+		log(`Create failed: ${msg}`);
+
+		/* Do not leave the user without their original container name. */
+		call_docker('POST', `/containers/${id}/rename`, { query: { name: container_name } });
+		log('Restored the original container name');
+
+		return { code: (create_res && create_res.code) || 500, body: { message: msg, steps: steps } };
+	}
+
+	const new_id = (create_res.body && create_res.body.Id) || '';
+
+	for (let n in extra_nets) {
+		log(`Connecting ${n.name}`);
+
+		const conn = call_docker('POST', `/networks/${n.name}/connect`, {
+			payload: { Container: container_name, EndpointConfig: n.ep }
+		});
+
+		if (conn && conn.code >= 300) {
+			const msg = (conn.body && conn.body.message) || 'network connect failed';
+			log(`Network connect failed: ${msg}`);
+		}
+	}
+
+	log(`Stopping ${old_name}`);
+	call_docker('POST', `/containers/${id}/stop`, { query: { t: 10 } });
+
+	log(`Starting ${container_name}`);
+
+	const start_res = call_docker('POST', `/containers/${new_id}/start`, {});
+
+	if (start_res && start_res.code >= 300) {
+		const msg = (start_res.body && start_res.body.message) || 'start failed';
+		log(`Start failed: ${msg}`);
+		return { code: start_res.code, body: { message: msg, steps: steps } };
+	}
+
+	log('Upgrade complete');
+
+	return {
+		code: 200,
+		body: {
+			message: 'Upgrade complete',
+			id: new_id,
+			old_name: old_name,
+			steps: steps
+		}
+	};
+}
+
+/* ---------------------------------------------------------------------------
+ * Container file manager
+ *
+ * The Docker API can read and write archives but cannot list a directory, so
+ * listing is done through an exec of `ls -la`. Parsing happens on the frontend
+ * so the raw listing stays debuggable.
+ * ------------------------------------------------------------------------- */
+
+function container_list_file(request) {
+	const id = (request && request.args && request.args.id) || '';
+	const dir = (request && request.args && request.args.path) || '/';
+
+	if (!id)
+		return { ec: 1, message: 'Missing container id' };
+
+	const res = container_shell_exec(id,
+		`cd ${sh_quote(dir)} 2>/dev/null && LC_ALL=C ls -la 2>&1`);
+
+	if (res.exitcode === null && !res.output) {
+		return { ec: 1, message: res.message || 'could not run a shell in this container' };
+	}
+
+	if (res.exitcode !== null && res.exitcode !== 0 && !res.output) {
+		return { ec: 1, message: res.message || 'could not list directory' };
+	}
+
+	/* `cd` failure surfaces as a non-zero exit with the ls output empty, so
+	   report it explicitly instead of showing an empty directory. */
+	if (!trim(res.output)) {
+		return { ec: 1, message: `could not open ${dir}` };
+	}
+
+	return { ec: 0, path: dir, data: res.output };
+}
+
+function container_remove_file(request) {
+	const id = (request && request.args && request.args.id) || '';
+	const path = (request && request.args && request.args.path) || '';
+	const isdir = (request && request.args && request.args.isdir) || '0';
+
+	if (!id || !path)
+		return { ec: 1, message: 'Missing container id or path' };
+
+	const res = container_shell_exec(id,
+		`rm ${isdir === '1' || isdir === 'true' ? '-rf' : '-f'} ${sh_quote(path)} 2>&1`);
+
+	if (res.exitcode !== null && res.exitcode !== 0)
+		return { ec: 1, message: trim(res.output) || 'remove failed' };
+
+	return { ec: 0, message: 'ok' };
+}
+
+function container_rename_file(request) {
+	const id = (request && request.args && request.args.id) || '';
+	const from = (request && request.args && request.args.path) || '';
+	const to = (request && request.args && request.args.newname) || '';
+
+	if (!id || !from || !to)
+		return { ec: 1, message: 'Missing container id, path or new name' };
+
+	const res = container_shell_exec(id,
+		`mv ${sh_quote(from)} ${sh_quote(to)} 2>&1`);
+
+	if (res.exitcode !== null && res.exitcode !== 0)
+		return { ec: 1, message: trim(res.output) || 'rename failed' };
+
+	return { ec: 0, message: 'ok' };
+}
+
+function container_mkdir_file(request) {
+	const id = (request && request.args && request.args.id) || '';
+	const path = (request && request.args && request.args.path) || '';
+
+	if (!id || !path)
+		return { ec: 1, message: 'Missing container id or path' };
+
+	const res = container_shell_exec(id,
+		`mkdir -p ${sh_quote(path)} 2>&1`);
+
+	if (res.exitcode !== null && res.exitcode !== 0)
+		return { ec: 1, message: trim(res.output) || 'mkdir failed' };
+
+	return { ec: 0, message: 'ok' };
+}
+
 function run_ttyd(request) {
 
 	const id = request.args.id || '';
@@ -412,6 +877,15 @@ const container_methods = {
 	put_archive:  { args: { id: '', query: { 'path': '', 'noOverwriteDirNonDir': '', 'copyUIDGID': '' }, body: '' }, call: (request) => call_docker('PUT', `/containers/${request.args.id}/archive`, { query: request.args.query, payload: request.args.body }) },
 	exec:    { args: { id: '', opts: {} }, call: (request) => call_docker('POST', `/containers/${request.args.id}/exec`, { payload: request.args.opts }) },
 	prune:   { args: { query: { 'filters': '' } }, call: (request) => call_docker('POST', '/containers/prune', { query: request.args.query }) },
+
+	// Recreate a container on top of a freshly pulled image
+	upgrade: { args: { id: '' }, call: (request) => container_upgrade(request) },
+
+	// Container file manager (exec backed, see the helpers above)
+	list_file:   { args: { id: '', path: '/' }, call: (request) => container_list_file(request) },
+	remove_file: { args: { id: '', path: '', isdir: '0' }, call: (request) => container_remove_file(request) },
+	rename_file: { args: { id: '', path: '', newname: '' }, call: (request) => container_rename_file(request) },
+	mkdir_file:  { args: { id: '', path: '' }, call: (request) => container_mkdir_file(request) },
 
 	// Not a docker command - but a local command to invoke ttyd so our browser can open websocket to docker
 	ttyd_start: { args: { id: '', cmd: '/bin/sh', port: 7682, uid: '' }, call: (request) => run_ttyd(request) },

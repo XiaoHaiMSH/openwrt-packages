@@ -141,6 +141,43 @@ const container_ttyd_start = rpc.declare({
 	params: { id: '', cmd: '/bin/sh', port: 7682, uid: '' },
 });
 
+/* Recreate a container on top of a freshly pulled image. */
+const container_upgrade = rpc.declare({
+	object: 'docker.container',
+	method: 'upgrade',
+	params: { id: '' },
+});
+
+/* Container file manager. Listing is exec backed because the Docker API has
+   no directory listing endpoint. */
+const container_list_file = rpc.declare({
+	object: 'docker.container',
+	method: 'list_file',
+	params: { id: '', path: '/' },
+	expect: { ec: 1, data: '' },
+});
+
+const container_remove_file = rpc.declare({
+	object: 'docker.container',
+	method: 'remove_file',
+	params: { id: '', path: '', isdir: '0' },
+	expect: { ec: 1 },
+});
+
+const container_rename_file = rpc.declare({
+	object: 'docker.container',
+	method: 'rename_file',
+	params: { id: '', path: '', newname: '' },
+	expect: { ec: 1 },
+});
+
+const container_mkdir_file = rpc.declare({
+	object: 'docker.container',
+	method: 'mkdir_file',
+	params: { id: '', path: '' },
+	expect: { ec: 1 },
+});
+
 // Data Usage
 const docker_df = rpc.declare({
 	object: 'docker',
@@ -701,12 +738,265 @@ const dv = view.extend({
 	},
 
 	/**
+	 * Format a byte count using binary units.
+	 * @param {number} bytes
+	 * @param {number} [precision=1] - decimals for values below 10
+	 * @returns {string}
+	 */
+	niceBytes(bytes, precision = 1) {
+		const n = Number(bytes);
+		if (!Number.isFinite(n) || n <= 0) return '0 B';
+
+		const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+		let value = n;
+		let unit = 0;
+
+		while (value >= 1024 && unit < units.length - 1) {
+			value /= 1024;
+			unit++;
+		}
+
+		return `${value.toFixed(value < 10 && unit > 0 ? precision : 0)} ${units[unit]}`;
+	},
+
+	/**
+	 * Compute CPU usage from a Docker stats sample.
+	 *
+	 * Mirrors what the docker CLI does: use precpu_stats when the daemon
+	 * provides it, otherwise fall back to the previously sampled stats.
+	 *
+	 * @param {Object} stats - a /containers/{id}/stats sample
+	 * @param {Object} [previous] - the previous sample, for delta fallback
+	 * @returns {{percentage: number, number_cpus: number}|null}
+	 */
+	calculateCPUUsage(stats, previous = null) {
+		if (!stats?.cpu_stats?.cpu_usage) return null;
+
+		const cpu = stats.cpu_stats;
+		let precpu = stats.precpu_stats;
+
+		const hasPrecpu = precpu?.cpu_usage
+			&& typeof precpu.cpu_usage.total_usage === 'number'
+			&& typeof precpu.system_cpu_usage === 'number'
+			&& precpu.system_cpu_usage > 0;
+
+		if (!hasPrecpu && previous?.cpu_stats?.cpu_usage)
+			precpu = previous.cpu_stats;
+
+		const total = cpu.cpu_usage.total_usage;
+		const sys = cpu.system_cpu_usage;
+
+		if (typeof total !== 'number' || typeof sys !== 'number') return null;
+		if (!precpu?.cpu_usage || typeof precpu.cpu_usage.total_usage !== 'number') return null;
+
+		const cpu_delta = total - precpu.cpu_usage.total_usage;
+		const sys_delta = sys - (precpu.system_cpu_usage ?? 0);
+
+		if (cpu_delta < 0 || sys_delta <= 0) return null;
+
+		const number_cpus = cpu.online_cpus
+			|| (Array.isArray(cpu.cpu_usage.percpu_usage) ? cpu.cpu_usage.percpu_usage.length : 1);
+
+		const percentage = (cpu_delta / sys_delta) * number_cpus * 100;
+
+		return {
+			percentage: Math.max(0, percentage),
+			number_cpus: number_cpus
+		};
+	},
+
+	/**
+	 * Compute memory usage from a Docker stats sample.
+	 * Subtracts the page cache, matching `docker stats`.
+	 *
+	 * @param {Object} stats
+	 * @returns {{used: number, limit: number, percentage: number}|null}
+	 */
+	calculateMemoryUsage(stats) {
+		const mem = stats?.memory_stats;
+		if (!mem) return null;
+
+		const limit = Number(mem.limit) || 0;
+		const raw = Number(mem.usage) || 0;
+
+		if (!limit) return null;
+
+		// cgroup v1 exposes cache under stats.cache, cgroup v2 under total_inactive_file
+		const cache = Number(mem.stats?.total_inactive_file)
+			|| Number(mem.stats?.cache)
+			|| 0;
+
+		const used = Math.max(raw - cache, 0);
+
+		return {
+			used: used,
+			limit: limit,
+			percentage: Math.min((used / limit) * 100, 100)
+		};
+	},
+
+	/**
+	 * Sum the rx/tx counters of every network interface in a stats sample.
+	 * @returns {{rx: number, tx: number, per_iface: Object}}
+	 */
+	calculateNetworkIO(stats) {
+		const result = { rx: 0, tx: 0, per_iface: {} };
+		const nets = stats?.networks;
+
+		if (!nets || typeof nets !== 'object') return result;
+
+		for (const [name, iface] of Object.entries(nets)) {
+			const rx = Number(iface?.rx_bytes) || 0;
+			const tx = Number(iface?.tx_bytes) || 0;
+
+			result.rx += rx;
+			result.tx += tx;
+			result.per_iface[name] = { rx, tx };
+		}
+
+		return result;
+	},
+
+	/**
 	 * Show a notification to the user with standardized formatting
 	 * @param {string} title - The title of the notification (will be translated if needed)
 	 * @param {string|Array<string>} message - Message(s) to display
 	 * @param {number} [duration=5000] - Duration in milliseconds
 	 * @param {string} [type='info'] - Type: 'success', 'info', 'warning', 'error'
 	 */
+	/**
+	 * True when the docker endpoint is a local socket rather than a remote host.
+	 * Starting/stopping the daemon only makes sense in the local case.
+	 *
+	 * @returns {boolean}
+	 */
+	isLocalDaemon() {
+		const hosts = uci.get('dockerd', 'globals', 'hosts');
+		const list = Array.isArray(hosts) ? hosts : (hosts ? [hosts] : []);
+
+		if (!list.length)
+			return true;
+
+		return list.filter(h => h && h.includes('.sock')).length === list.length;
+	},
+
+	/**
+	 * Whether a Docker API response means "the daemon is unreachable".
+	 *
+	 * When dockerd is stopped the socket refuses the connection, so the RPC
+	 * layer reports code 0/500 with a "Failed to connect" style message rather
+	 * than a real HTTP status. Pages use this to fall back to a disabled but
+	 * still rendered view instead of replacing the whole page with an error.
+	 *
+	 * @param {Object} response
+	 * @returns {boolean}
+	 */
+	isDaemonDown(response) {
+		if (!response)
+			return true;
+
+		const code = response.code;
+
+		if (code === 200)
+			return false;
+
+		/* A real Docker error carries a body with a message from the daemon;
+		   a connection failure usually has no body or a transport message. */
+		const msg = String(response?.body?.message || response?.message || '');
+
+		if (/failed to connect|no response from docker|cannot connect|ECONNREFUSED/i.test(msg))
+			return true;
+
+		/* 0 is what the socket layer returns when it never got a response. */
+		return code === 0;
+	},
+
+	/**
+	 * Build the banner shown at the top of a page when the daemon is down.
+	 *
+	 * The page keeps its normal structure and controls; this only explains the
+	 * situation and offers to start the daemon again.
+	 *
+	 * @param {Object} [response] - the failed API response, for its message
+	 * @returns {Element}
+	 */
+	buildDaemonDownBanner(response) {
+		const detail = response?.body?.message || response?.message || '';
+
+		const buttons = [];
+
+		/* Only offer a start button for a local socket. */
+		if (this.isLocalDaemon()) {
+			buttons.push(E('button', {
+				'class': 'cbi-button cbi-button-positive',
+				'click': () => {
+					return this.callRcInit('dockerd', 'start').then(() => {
+						ui.showModal(_('Starting daemon...'), [
+							E('p', { 'class': 'spinning' }, _('The page will be reloaded in 5 seconds.'))
+						]);
+						setTimeout(() => window.location.reload(), 5000);
+					}).catch((err) => {
+						this.showNotification(_('Start daemon'), err?.message || String(err), 7000, 'error');
+					});
+				}
+			}, [_('Start')]));
+		}
+
+		buttons.push(E('button', {
+			'class': 'cbi-button cbi-button-neutral',
+			'click': () => window.location.reload()
+		}, [_('Retry')]));
+
+		return E('div', {
+			'class': 'cbi-section',
+			'id': 'daemon-down-banner',
+			'style': 'border-left:4px solid #d9534f; background:#fdf3f2; padding:10px 12px; margin-bottom:15px;'
+		}, [
+			E('strong', {}, [_('Docker daemon is not running.')]),
+			E('p', { 'style': 'margin:6px 0; color:#666; font-size:0.9em;' },
+				_('The controls on this page are disabled until the daemon is available again.')),
+			detail ? E('p', { 'style': 'font-family:monospace; font-size:0.8em; color:#888; margin:6px 0; word-break:break-all;' }, [detail]) : '',
+			E('div', { 'style': 'display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;' }, buttons)
+		]);
+	},
+
+	/**
+	 * Disable every control inside a container while the daemon is down.
+	 * The page keeps its shape, the user just cannot act on it.
+	 *
+	 * @param {Element} node
+	 * @returns {Element}
+	 */
+	disableControls(node) {
+		if (!node)
+			return node;
+
+		const apply = () => {
+			for (const el of node.querySelectorAll('input, select, textarea, button')) {
+				/* Never disable the controls of the daemon-down banner itself,
+				   otherwise the Start / Retry buttons become unusable. */
+				if (el.closest('#daemon-down-banner'))
+					continue;
+
+				el.disabled = true;
+
+				/* LuCI buttons carry their own colours, so the browser's
+				   default disabled styling is not enough to read as "greyed
+				   out". Force a muted look without touching the layout. */
+				el.style.opacity = '0.45';
+				el.style.pointerEvents = 'none';
+				el.style.cursor = 'not-allowed';
+				el.setAttribute('aria-disabled', 'true');
+			}
+		};
+
+		/* Run now and once more after the form finished rendering. */
+		apply();
+		Promise.resolve().then(apply);
+
+		return node;
+	},
+
 	showNotification(title, message, duration = 5000, type = 'info') {
 		const messages = Array.isArray(message) ? message : [message];
 		ui.addTimeLimitedNotification(title, messages, duration, type);
@@ -1231,6 +1521,294 @@ const dv = view.extend({
 });
 
 // ANSI color code converter to HTML
+/* ---------------------------------------------------------------------------
+ * docker run / docker create command line resolver
+ *
+ * Turns a pasted `docker run ...` invocation into the flat option map used by
+ * the container creation form. This is a port of resolve_cli() from the Lua
+ * version of luci-app-dockerman.
+ * ------------------------------------------------------------------------- */
+
+/* Options that take no value. */
+const CLI_FLAGS = new Set([
+	'd', 'detach', 'i', 'interactive', 't', 'tty', 'rm', 'read_only', 'init',
+	'help', 'privileged', 'P', 'publish_all', 'no_healthcheck', 'oom_kill_disable',
+	'disable_content_trust', 'sig_proxy',
+]);
+
+/* Options whose value is collected into an array. */
+const CLI_LIST_OPTS = new Set([
+	'sysctl', 'add_host', 'a', 'attach', 'blkio_weight_device', 'cap_add',
+	'cap_drop', 'device', 'device_cgroup_rule', 'device_read_bps',
+	'device_read_iops', 'device_write_bps', 'device_write_iops', 'dns',
+	'dns_option', 'dns_search', 'e', 'env', 'env_file', 'expose', 'group_add',
+	'l', 'label', 'label_file', 'link', 'link_local_ip', 'log_opt',
+	'network_alias', 'p', 'publish', 'security_opt', 'storage_opt', 'tmpfs',
+	'v', 'volume', 'volumes_from',
+]);
+
+/* Short option letters mapped to their long form. */
+const CLI_ALIASES = {
+	net: 'network',
+	a: 'attach',
+	c: 'cpu-shares',
+	d: 'detach',
+	e: 'env',
+	h: 'hostname',
+	i: 'interactive',
+	l: 'label',
+	m: 'memory',
+	p: 'publish',
+	P: 'publish_all',
+	t: 'tty',
+	u: 'user',
+	v: 'volume',
+	w: 'workdir',
+};
+
+/**
+ * Tokenize a shell command line, honouring single quotes, double quotes and
+ * backslash escapes. Throws on an unterminated quote.
+ *
+ * @param {string} input
+ * @returns {string[]}
+ */
+function tokenizeShell(input) {
+	const tokens = [];
+	let current = '';
+	let has_token = false;
+	let quote = null;
+
+	for (let i = 0; i < input.length; i++) {
+		const ch = input[i];
+
+		if (quote === "'") {
+			if (ch === "'") { quote = null; continue; }
+			current += ch;
+			continue;
+		}
+
+		if (quote === '"') {
+			if (ch === '"') { quote = null; continue; }
+			if (ch === '\\' && i + 1 < input.length) {
+				const next = input[i + 1];
+				if (next === '"' || next === '\\' || next === '$' || next === '`') {
+					current += next;
+					i++;
+					continue;
+				}
+			}
+			current += ch;
+			continue;
+		}
+
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			has_token = true;
+			continue;
+		}
+
+		if (ch === '\\' && i + 1 < input.length) {
+			// A backslash-newline is a line continuation and produces nothing.
+			if (input[i + 1] === '\n') { i++; continue; }
+			current += input[i + 1];
+			i++;
+			has_token = true;
+			continue;
+		}
+
+		if (/\s/.test(ch)) {
+			if (has_token || current.length) {
+				tokens.push(current);
+				current = '';
+				has_token = false;
+			}
+			continue;
+		}
+
+		current += ch;
+		has_token = true;
+	}
+
+	if (quote) throw new Error(_('Unterminated quote in command line'));
+
+	if (has_token || current.length) tokens.push(current);
+
+	return tokens;
+}
+
+/**
+ * Parse a `docker run` / `docker create` command line into the option map used
+ * by the container creation form.
+ *
+ * @param {string} commandLine - the raw pasted command
+ * @returns {Object} option map
+ */
+function parseDockerCli(commandLine) {
+	let input = String(commandLine || '').trim();
+
+	// Drop surrounding code fences / shell prompts that often come along.
+	input = input.replace(/^```[a-z]*\n?/i, '').replace(/```$/,'').trim();
+	input = input.replace(/^\$\s+/, '').trim();
+
+	// Allow the trailing `# comment` style used in many docs.
+	input = input.replace(/`#.*?`/g, ' ');
+
+	const tokens = tokenizeShell(input);
+
+	if (!tokens.length)
+		throw new Error(_('Command line is empty'));
+
+	if (!/^docker$/.test(tokens[0]))
+		throw new Error(_('Command must start with "docker run" or "docker create"'));
+
+	if (!/^(run|create)$/.test(tokens[1] || ''))
+		throw new Error(_('Command must be "docker run" or "docker create"'));
+
+	const config = { advanced: 1 };
+	const positional = [];
+
+	for (let i = 2; i < tokens.length; i++) {
+		const token = tokens[i];
+
+		// Everything after the image name is the container command.
+		if (!token.startsWith('-')) {
+			if (!config.image) {
+				config.image = token;
+				positional.push(...tokens.slice(i + 1));
+				break;
+			}
+		}
+
+		let name = null;
+		let value = null;
+
+		if (token.startsWith('--')) {
+			const body = token.slice(2);
+			const eq = body.indexOf('=');
+
+			if (eq > 0) {
+				name = body.slice(0, eq);
+				value = body.slice(eq + 1);
+			} else {
+				name = body;
+			}
+		} else {
+			// Short options, possibly clustered (-dit) or with a value (-p 80:80).
+			const body = token.slice(1);
+
+			if (body.length === 0) continue;
+
+			// Clustered boolean flags such as -dit
+			if (body.length > 1 && !CLI_ALIASES[body] && [...body].every(c => CLI_FLAGS.has(c))) {
+				for (const c of body) {
+					const long = CLI_ALIASES[c] || c;
+					config[long] = 1;
+				}
+				continue;
+			}
+
+			if (body.includes('=')) {
+				const eq = body.indexOf('=');
+				name = body.slice(0, eq);
+				value = body.slice(eq + 1);
+			} else {
+				name = body;
+			}
+		}
+
+		if (!name) continue;
+
+		const key = (CLI_ALIASES[name] || name).replace(/-/g, '_');
+
+		if (CLI_FLAGS.has(name) || CLI_FLAGS.has(key)) {
+			config[key] = 1;
+			continue;
+		}
+
+		if (value === null) {
+			if (i + 1 >= tokens.length) continue;
+			value = tokens[++i];
+		}
+
+		if (key === 'mount') {
+			const parsed = parseMountSpec(value);
+			if (parsed) {
+				if (parsed.key === 'tmpfs') {
+					config.tmpfs = config.tmpfs || [];
+					config.tmpfs.push(parsed.value);
+				} else {
+					config.volume = config.volume || [];
+					config.volume.push(parsed.value);
+				}
+			}
+			continue;
+		}
+
+		if (CLI_LIST_OPTS.has(name) || CLI_LIST_OPTS.has(key)) {
+			config[key] = config[key] || [];
+			config[key].push(value);
+			continue;
+		}
+
+		config[key] = value;
+	}
+
+	if (positional.length) {
+		/* Re-quote any argument that contains whitespace so the form's own
+		   argument splitter keeps it as a single argument. */
+		config.command = positional
+			.map(arg => (/\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
+			.join(' ');
+	}
+
+	return config;
+}
+
+/**
+ * Convert a `--mount type=bind,source=/a,target=/b` spec into the
+ * `source:target:opts` form the form understands.
+ *
+ * @param {string} spec
+ * @returns {{key: string, value: string}|null}
+ */
+function parseMountSpec(spec) {
+	const fields = {};
+
+	for (const part of String(spec).split(',')) {
+		const eq = part.indexOf('=');
+		if (eq < 0) {
+			fields[part.trim()] = true;
+			continue;
+		}
+		fields[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+	}
+
+	const type = fields.type || 'bind';
+	const target = fields.target || fields.dst || fields.destination;
+	if (!target) return null;
+
+	if (type === 'tmpfs') {
+		const opts = [];
+		if (fields['tmpfs-mode']) opts.push('mode=' + fields['tmpfs-mode']);
+		if (fields['tmpfs-size']) opts.push('size=' + fields['tmpfs-size']);
+		return { key: 'tmpfs', value: target + (opts.length ? ':' + opts.join(',') : '') };
+	}
+
+	const source = fields.source || fields.src;
+	if (!source) return null;
+
+	const opts = [];
+	if (fields.readonly) opts.push('ro');
+	if (type === 'bind' && fields['bind-propagation']) opts.push(fields['bind-propagation']);
+	if (type === 'volume' && fields['volume-nocopy']) opts.push('nocopy');
+
+	return {
+		key: 'volume',
+		value: source + ':' + target + (opts.length ? ':' + opts.join(',') : '')
+	};
+}
+
 const ansiToHtml = function(text) {
 	if (!text) return '';
 
@@ -1406,6 +1984,8 @@ return L.Class.extend({
 	callRcInit: callRcInit,
 	dv: dv,
 	js_api_ready: apiReady,
+	parseDockerCli: parseDockerCli,
+	tokenizeShell: tokenizeShell,
 	container_attach_ws: preferApi(jsapi.container_attach_ws, () => Promise.reject(new Error('Docker JS API not available'))),
 	container_changes: preferApi(jsapi.container_changes, container_changes),
 	container_create: preferApi(jsapi.container_create, container_create),
@@ -1427,6 +2007,11 @@ return L.Class.extend({
 	container_ttyd_start: container_ttyd_start,
 	container_unpause: preferApi(jsapi.container_unpause, container_unpause),
 	container_update: preferApi(jsapi.container_update, container_update),
+	container_upgrade: container_upgrade,
+	container_list_file: container_list_file,
+	container_remove_file: container_remove_file,
+	container_rename_file: container_rename_file,
+	container_mkdir_file: container_mkdir_file,
 	docker_df: preferApi(jsapi.docker_df, docker_df),
 	docker_events: preferApi(jsapi.docker_events, docker_events),
 	docker_info: preferApi(jsapi.docker_info, docker_info),

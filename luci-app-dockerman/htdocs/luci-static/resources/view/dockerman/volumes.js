@@ -21,13 +21,13 @@ return dm2.dv.extend({
 	},
 
 	render([volumes, containers]) {
-		if (volumes?.code !== 200) {
-			return E('div', {}, [ volumes?.body?.message ?? _('Failed to load volumes') ]);
-		}
+		/* Keep the page and disable its controls when the daemon is stopped. */
+		this.daemonDown = this.isDaemonDown(volumes);
 
-		// this.volumes = volumes || {};
-		let container_list = containers.body || [];
-		let volume_list = this.getVolumesTable(volumes.body);
+		let container_list = this.daemonDown || !Array.isArray(containers?.body) ? [] : containers.body;
+		let volume_list = this.daemonDown || !volumes?.body
+			? []
+			: this.getVolumesTable(volumes.body);
 		const view = this; // Capture the view context
 
 		let pollPending = null;
@@ -36,8 +36,10 @@ return dm2.dv.extend({
 		const refresh = () => {
 			if (pollPending) return pollPending;
 			pollPending = view.load().then(([volumes2, containers2]) => {
-				volume_list = view.getVolumesTable(volumes2.body);
-				container_list = containers2.body;
+				/* The daemon may have stopped between two polls. */
+				const down = view.isDaemonDown(volumes2);
+				volume_list = (!down && volumes2?.body) ? view.getVolumesTable(volumes2.body) : [];
+				container_list = (!down && Array.isArray(containers2?.body)) ? containers2.body : [];
 				m.data = new m.data.constructor({volume: volume_list, prune: {}});
 
 				if (volSec) {
@@ -251,6 +253,11 @@ return dm2.dv.extend({
 			return view.parseContainerLinksForVolume(vol, container_list);
 		};
 
+		/* Size comes from /system/df which is slow on big daemons, so the cell
+		   is rendered empty and filled in asynchronously after the table is
+		   on screen. See fillVolumeSizes(). */
+		o = volSec.option(form.DummyValue, 'Size', _('Size'));
+
 		o = volSec.option(form.DummyValue, 'Mountpoint', _('Mount Point'));
 		o.cfgvalue = function(sid) {
 			const mp = this.map.data.get(this.map.config, sid, this.option);
@@ -268,12 +275,56 @@ return dm2.dv.extend({
 
 		this.insertOutputFrame(s, m);
 
-		return m.render();
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				rendered.insertBefore(this.buildDaemonDownBanner(volumes), rendered.firstChild);
+				this.disableControls(rendered);
+				return rendered;
+			}
+
+			/* Populate sizes once the table exists in the DOM. */
+			Promise.resolve().then(() => this.fillVolumeSizes());
+			return rendered;
+		});
 	},
 
 	handleSave: null,
 	handleSaveApply: null,
 	handleReset: null,
+
+	/** Make a volume name safe to use inside a DOM id. */
+	volumeDomId(name) {
+		return String(name || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+	},
+
+	/**
+	 * Fill the Size column from /system/df.
+	 *
+	 * /system/df walks every layer and volume on the daemon and can take tens
+	 * of seconds on a busy host, so it runs after the table is already
+	 * visible and a failure only leaves the dashes in place.
+	 */
+	fillVolumeSizes() {
+		const view = this;
+
+		return dm2.docker_df()
+			.then((res) => {
+				if (res?.code !== 200) return;
+
+				const volumes = res?.body?.Volumes || [];
+
+				for (const vol of volumes) {
+					const el = document.getElementById(`volume-size-${view.volumeDomId(vol?.Name)}`);
+					if (!el) continue;
+
+					const size = vol?.UsageData?.Size;
+					el.textContent = (size != null) ? view.niceBytes(size) : '-';
+					if (vol?.UsageData?.RefCount != null)
+						el.title = `${_('References')}: ${vol.UsageData.RefCount}`;
+				}
+			})
+			.catch((err) => { console.warn('df failed', err); });
+	},
 
 	getVolumesTable(volumes) {
 		const data = [];
@@ -287,6 +338,11 @@ return dm2.dv.extend({
 				Labels: labels,
 				_name: (vol.Name || '').substring(0, 12),
 				Containers: vol.Containers || '',
+				/* Filled in by fillVolumeSizes() from /system/df. */
+				Size: E('span', {
+					'id': `volume-size-${this.volumeDomId(vol.Name)}`,
+					'style': 'font-family:monospace;'
+				}, ['-']),
 			});
 		}
 

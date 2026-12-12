@@ -42,17 +42,19 @@ return dm2.dv.extend({
 	},
 
 	render([events, js_api_available]) {
-		if (events?.code !== 200) {
-			return E('div', {}, [ events?.body?.message ]);
-		}
+		/* Keep the page and disable its controls when the daemon is stopped. */
+		this.daemonDown = this.isDaemonDown(events);
 
-		this.outputText = events?.body ? JSON.stringify(events?.body, null, 2) + '\n' : '';
-		const event_list = events?.body || [];
+		this.outputText = (this.daemonDown || !events?.body) ? '' : JSON.stringify(events.body, null, 2) + '\n';
+		const event_list = this.daemonDown ? [] : (events?.body || []);
 		const view = this;
 
 		const mainContainer = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, [_('Docker - Events')])
 		]);
+
+		if (this.daemonDown)
+			mainContainer.appendChild(this.buildDaemonDownBanner(events));
 
 		// Filters
 		const now = new Date();
@@ -302,6 +304,10 @@ return dm2.dv.extend({
 		// 	},
 		// 	noFileUpload: true,
 		// });
+
+		/* Nothing to stream while the daemon is down. */
+		if (this.daemonDown)
+			return mainContainer;
 
 		view.executeDockerAction(
 			dm2.docker_events,

@@ -167,13 +167,34 @@ const ChangeTypes = Object.freeze({
 return dm2.dv.extend({
 	load() {
 		const requestPath = L.env.requestpath;
-		const containerId = requestPath[requestPath.length-1] || '';
+
+		/* The route can be /container/<id> or /container/<id>/file, so take
+		   the first segment after "container" rather than the last one. */
+		const containerIdx = requestPath.indexOf('container');
+		const containerId = (containerIdx >= 0 ? requestPath[containerIdx + 1] : requestPath[requestPath.length-1]) || '';
+
 		this.psArgs = uci.get('dockerd', 'globals', 'ps_flags') || '-ww';
+
+		/* The container list links into the file manager with ?path=..., so
+		   remember the requested directory and open it on first render. */
+		const requestedPath = new URLSearchParams(window.location.search).get('path');
+		if (requestedPath) this.fileCwd = requestedPath;
 
 		// First load container info to check state
 		return dm2.container_inspect({id: containerId})
 			.then(container => {
-				if (container.code !== 200) window.location.href = `${this.dockerman_url}/containers`;
+				/* Distinguish "daemon is down" from "container is gone": the
+				   former keeps the page and disables it, the latter bounces
+				   back to the list. */
+				if (this.isDaemonDown(container)) {
+					this.daemonDown = true;
+					this.daemonDownResponse = container;
+				}
+				else if (container?.code !== 200) {
+					window.location.href = `${this.dockerman_url}/containers`;
+					return Promise.reject(new Error('container not found'));
+				}
+
 				const this_container = container.body || {};
 
 				// Now load other resources, conditionally calling stats/ps/changes only if running
@@ -321,6 +342,7 @@ return dm2.dv.extend({
 
 	render([this_container, images, networks, cpus_mem, ps_top, stats_data, changes_data]) {
 		this.networks = networks;
+		this.this_container = this_container;
 		const view = this;
 		const containerName = this_container.Name?.substring(1) || this_container.Id || '';
 		const containerIdShort = (this_container.Id || '').substring(0, 12);
@@ -416,6 +438,14 @@ return dm2.dv.extend({
 			}
 		}, [_('Export')]);
 		buttonContainer.appendChild(exportBtn);
+
+		// Upgrade button: pull the current tag and recreate the container
+		const upgradeBtn = E('button', {
+			'class': 'cbi-button cbi-button-action',
+			'title': _('Pull the image tag this container uses and recreate the container. The previous container is kept with an "_old_" suffix.'),
+			'click': (ev) => this.handleUpgrade(ev, this_container.Id),
+		}, [_('Upgrade')]);
+		buttonContainer.appendChild(upgradeBtn);
 
 		// Remove button
 		const removeBtn = E('button', {
@@ -931,39 +961,72 @@ return dm2.dv.extend({
 				return fileDiv;
 			}
 
+			this.fileCwd = this.fileCwd || '/';
+
+			const pathInput = E('input', {
+				'type': 'text',
+				'id': 'file-path',
+				'class': 'cbi-input-text',
+				'value': this.fileCwd,
+				'style': 'width: 100%; max-width: 520px; font-family: monospace;',
+				'keydown': (ev) => {
+					if (ev.key === 'Enter') {
+						ev.preventDefault();
+						this.navigateFileManager(ev.target.value.trim() || '/');
+					}
+				}
+			});
+
+			const listing = E('div', { 'id': 'container-file-listing' }, [
+				E('em', { 'style': 'color:#999;' }, _('Loading…'))
+			]);
+
+			const statusLine = E('div', {
+				'id': 'container-file-status',
+				'style': 'margin-top:8px; font-size:0.9em; color:#666;'
+			}, '');
+
 			fileDiv = E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'style': 'margin-bottom: 10px;' }, [
-					E('label', { 'style': 'margin-right: 10px;' }, _('Path:')),
-					E('input', {
-						'type': 'text',
-						'id': 'file-path',
-						'class': 'cbi-input-text',
-						'value': '/',
-						'style': 'width: 200px;'
-					}),
+				E('div', { 'style': 'display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px;' }, [
+					E('button', {
+						'class': 'cbi-button cbi-button-neutral',
+						'title': _('Parent directory'),
+						'click': () => this.navigateFileManager(this.parentPath(this.fileCwd))
+					}, ['..']),
+					pathInput,
+					E('button', {
+						'class': 'cbi-button cbi-button-action',
+						'click': () => this.navigateFileManager(pathInput.value.trim() || '/')
+					}, [_('Go')]),
+					E('button', {
+						'class': 'cbi-button cbi-button-neutral',
+						'click': () => this.refreshFileManager()
+					}, [_('Refresh')]),
+				]),
+				E('div', { 'style': 'display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px;' }, [
 					E('button', {
 						'class': 'cbi-button cbi-button-positive',
-						'style': 'margin-left: 10px;',
-						'click': () => this.handleFileUpload(this_container.Id),
-					}, _('Upload')),
+						'click': () => this.handleFileUpload(this_container.Id)
+					}, [_('Upload')]),
 					E('button', {
 						'class': 'cbi-button cbi-button-neutral',
-						'style': 'margin-left: 5px;',
-						'click': () => this.handleFileDownload(this_container.Id),
-					}, _('Download')),
+						'click': () => this.handleFileDownload(this_container.Id)
+					}, [_('Download')]),
 					E('button', {
 						'class': 'cbi-button cbi-button-neutral',
-						'style': 'margin-left: 5px;',
-						'click': () => this.handleInfoArchive(this_container.Id),
-					}, _('Inspect')),
+						'click': () => this.handleFileMkdir(this_container.Id)
+					}, [_('New folder')]),
+					E('button', {
+						'class': 'cbi-button cbi-button-neutral',
+						'click': () => this.handleInfoArchive(this_container.Id)
+					}, [_('Inspect')]),
 				]),
-				E('textarea', {
-					'id': 'container-file-text',
-					'readonly': true,
-					'rows': '5',
-					'style': 'width: 100%; font-family: monospace; font-size: 12px; padding: 10px; border: 1px solid #ccc;'
-				}, '')
+				listing,
+				statusLine
 			]);
+
+			// Kick off the first listing once the node is in the DOM.
+			Promise.resolve().then(() => this.refreshFileManager());
 
 			return fileDiv;
 		}, this);
@@ -1213,7 +1276,29 @@ return dm2.dv.extend({
 		// Render the form and add buttons above it
 		return m.render()
 			.then(fe => {
+				if (this.daemonDown) {
+					mainContainer.insertBefore(
+						this.buildDaemonDownBanner(this.daemonDownResponse), mainContainer.firstChild);
+					mainContainer.appendChild(fe);
+					this.disableControls(mainContainer);
+					return mainContainer;
+				}
+
 				mainContainer.appendChild(fe);
+
+				/* Deep link from the container list's Mounts column:
+				   /container/<id>/file?path=/some/dir should open the File tab. */
+				const wantsFileTab = L.env.requestpath.includes('file') || !!this.fileCwd;
+				if (wantsFileTab) {
+					Promise.resolve().then(() => {
+						const tab = fe.querySelector('#cbi-tab-container_file')
+							|| fe.querySelector('[id$="-file"]');
+						if (tab) {
+							const link = tab.querySelector('a') || tab;
+							link.click();
+						}
+					});
+				}
 
 				poll.add(L.bind(() => {
 					if (this.getContainerStatus(this_container) !== 'running')
@@ -1596,13 +1681,404 @@ return dm2.dv.extend({
 		}
 	},
 
+	/* -----------------------------------------------------------------
+	 * Container file manager
+	 * ----------------------------------------------------------------- */
+
+	/** Join a directory and a file name into an absolute container path. */
+	joinPath(dir, name) {
+		const base = (dir || '/').replace(/\/+$/, '');
+		return `${base}/${name}`.replace(/\/+/g, '/');
+	},
+
+	/** Return the parent of an absolute container path. */
+	parentPath(path) {
+		const p = (path || '/').replace(/\/+$/, '');
+		if (p === '' || p === '/') return '/';
+		const idx = p.lastIndexOf('/');
+		return idx <= 0 ? '/' : p.slice(0, idx);
+	},
+
+	/**
+	 * Parse the output of `ls -la` into entries.
+	 *
+	 * The listing is produced with LC_ALL=C so the columns are stable:
+	 * perms links owner group size month day time/year name
+	 *
+	 * @param {string} text
+	 * @returns {Array<Object>}
+	 */
+	parseFileListing(text) {
+		const entries = [];
+
+		for (const line of String(text || '').split('\n')) {
+			const trimmed = line.trimEnd();
+			if (!trimmed) continue;
+			if (/^total\s/.test(trimmed)) continue;
+
+			const m = trimmed.match(/^(\S{10})\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+)\s+(.*)$/);
+			if (!m) continue;
+
+			const perms = m[1];
+			const type = perms[0];
+			let name = m[7];
+			let linkTarget = null;
+
+			if (type === 'l' && name.includes(' -> ')) {
+				const arrow = name.indexOf(' -> ');
+				linkTarget = name.slice(arrow + 4);
+				name = name.slice(0, arrow);
+			}
+
+			if (name === '.' || name === '..') continue;
+
+			entries.push({
+				name: name,
+				perms: perms,
+				links: parseInt(m[2], 10),
+				owner: m[3],
+				group: m[4],
+				size: parseInt(m[5], 10),
+				date: m[6],
+				linkTarget: linkTarget,
+				isDir: type === 'd',
+				isLink: type === 'l',
+				isExec: perms.includes('x'),
+			});
+		}
+
+		// Directories first, then alphabetical
+		entries.sort((a, b) => {
+			if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+			return a.name.localeCompare(b.name);
+		});
+
+		return entries;
+	},
+
+	/** Re-list the current directory. */
+	refreshFileManager() {
+		return this.navigateFileManager(this.fileCwd || '/', true);
+	},
+
+	/**
+	 * Change directory and re-render the listing.
+	 * @param {string} path - absolute container path
+	 * @param {boolean} [silent] - skip updating the path input
+	 */
+	navigateFileManager(path, silent) {
+		const container_id = this.this_container?.Id || this.map?.data?.get?.('json', 'cont', 'Id');
+		const listing = document.getElementById('container-file-listing');
+		const status = document.getElementById('container-file-status');
+
+		if (!listing) return Promise.resolve();
+		if (!container_id) {
+			listing.innerHTML = '';
+			listing.appendChild(E('em', { 'style': 'color:#c00;' }, _('Container is not available')));
+			return Promise.resolve();
+		}
+
+		const dir = path || '/';
+
+		listing.innerHTML = '';
+		listing.appendChild(E('em', { 'style': 'color:#999;' }, _('Loading…')));
+
+		return dm2.container_list_file({ id: container_id, path: dir })
+			.then((res) => {
+				listing.innerHTML = '';
+
+				if (res?.ec !== 0) {
+					const msg = res?.message || _('Could not list this directory');
+					listing.appendChild(E('div', { 'style': 'color:#c00;' }, msg));
+					if (status) status.textContent = '';
+					return;
+				}
+
+				this.fileCwd = dir;
+
+				const pathInput = document.getElementById('file-path');
+				if (pathInput && !silent) pathInput.value = dir;
+
+				const entries = this.parseFileListing(res?.data);
+
+				if (!entries.length) {
+					listing.appendChild(E('em', { 'style': 'color:#999;' }, _('This directory is empty')));
+					if (status) status.textContent = dir;
+					return;
+				}
+
+				const table = E('table', { 'class': 'table' }, [
+					E('thead', {}, [
+						E('tr', {}, [
+							E('th', {}, [_('Name')]),
+							E('th', {}, [_('Owner')]),
+							E('th', {}, [_('Size')]),
+							E('th', {}, [_('Permissions')]),
+							E('th', {}, [_('Modified')]),
+							E('th', {}, [''])
+						])
+					]),
+					E('tbody', {}, entries.map(entry => this.renderFileRow(container_id, dir, entry)))
+				]);
+
+				listing.appendChild(table);
+
+				if (status)
+					status.textContent = `${dir} — ${entries.length} ${_('entries')}`;
+			})
+			.catch((err) => {
+				listing.innerHTML = '';
+				listing.appendChild(E('div', { 'style': 'color:#c00;' },
+					err?.message || _('Could not list this directory')));
+			});
+	},
+
+	/** Build one row of the file listing. */
+	renderFileRow(container_id, dir, entry) {
+		const full = this.joinPath(dir, entry.name);
+
+		const nameCell = E('td', { 'style': 'font-family:monospace; word-break:break-all;' }, [
+			entry.isDir
+				? E('a', {
+					'href': '#',
+					'click': (ev) => { ev.preventDefault(); this.navigateFileManager(full); }
+				}, [`📁 ${entry.name}`])
+				: (entry.isLink && entry.linkTarget
+					? E('a', {
+						'href': '#',
+						'title': _('Follow link to %s').format(entry.linkTarget),
+						'click': (ev) => {
+							ev.preventDefault();
+							this.navigateFileManager(
+								entry.linkTarget.startsWith('/')
+									? entry.linkTarget
+									: this.joinPath(dir, entry.linkTarget));
+						}
+					}, [`🔗 ${entry.name} → ${entry.linkTarget}`])
+					: E('span', {}, [`📄 ${entry.name}`]))
+		]);
+
+		const actions = E('td', { 'class': 'td', 'style': 'white-space:nowrap;' }, [
+			E('button', {
+				'class': 'cbi-button cbi-button-neutral',
+				'title': _('Rename'),
+				'click': () => this.handleFileRename(container_id, full, entry.name)
+			}, ['✏️']),
+			' ',
+			!entry.isDir ? E('button', {
+				'class': 'cbi-button cbi-button-neutral',
+				'title': _('Download'),
+				'click': () => this.downloadPath(container_id, full)
+			}, ['⬇️']) : '',
+			!entry.isDir ? ' ' : '',
+			E('button', {
+				'class': 'cbi-button cbi-button-negative',
+				'title': _('Remove'),
+				'click': () => this.handleFileRemove(container_id, full, entry.isDir)
+			}, ['🗑️'])
+		]);
+
+		return E('tr', {}, [
+			nameCell,
+			E('td', {}, [`${entry.owner}:${entry.group}`]),
+			E('td', {}, [entry.isDir ? '-' : this.niceBytes(entry.size)]),
+			E('td', { 'style': 'font-family:monospace;' }, [entry.perms]),
+			E('td', {}, [entry.date]),
+			actions
+		]);
+	},
+
+	/** Download a single path from the container. */
+	downloadPath(container_id, path) {
+		window.location.href = `${this.dockerman_url}/container/archive/get/${container_id}/?path=${encodeURIComponent(path)}`;
+	},
+
+	handleFileRemove(container_id, path, isDir) {
+		const view = this;
+
+		ui.showModal(_('Remove'), [
+			E('p', {}, _('Delete "%s"?').format(path)),
+			isDir ? E('p', { 'style': 'color:#c00;' }, _('This is a directory; it will be removed recursively.')) : '',
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-negative',
+					'click': () => {
+						ui.hideModal();
+						dm2.container_remove_file({
+							id: container_id,
+							path: path,
+							isdir: isDir ? '1' : '0'
+						}).then((res) => {
+							if (res?.ec === 0) {
+								view.showNotification(_('Remove'), _('Deleted'), 3000, 'success');
+								view.refreshFileManager();
+							} else {
+								view.showNotification(_('Remove'), res?.message || _('Failed'), 6000, 'error');
+							}
+						});
+					}
+				}, [_('Delete')])
+			])
+		]);
+	},
+
+	handleFileRename(container_id, path, currentName) {
+		const view = this;
+
+		const input = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'value': currentName,
+			'style': 'width:100%;'
+		});
+
+		ui.showModal(_('Rename'), [
+			E('p', {}, _('New name for "%s"').format(currentName)),
+			input,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-positive',
+					'click': () => {
+						const newName = (input.value || '').trim();
+
+						if (!newName || newName === currentName) {
+							ui.hideModal();
+							return;
+						}
+
+						if (newName.includes('/')) {
+							view.showNotification(_('Rename'), _('The new name must not contain "/"'), 5000, 'warning');
+							return;
+						}
+
+						ui.hideModal();
+
+						const dir = view.parentPath(path);
+						dm2.container_rename_file({
+							id: container_id,
+							path: path,
+							newname: view.joinPath(dir, newName)
+						}).then((res) => {
+							if (res?.ec === 0) {
+								view.showNotification(_('Rename'), _('Renamed'), 3000, 'success');
+								view.refreshFileManager();
+							} else {
+								view.showNotification(_('Rename'), res?.message || _('Failed'), 6000, 'error');
+							}
+						});
+					}
+				}, [_('Rename')])
+			])
+		]);
+	},
+
+	handleFileMkdir(container_id) {
+		const view = this;
+		const input = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'style': 'width:100%;' });
+
+		ui.showModal(_('New folder'), [
+			E('p', {}, _('Folder name inside %s').format(this.fileCwd || '/')),
+			input,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-positive',
+					'click': () => {
+						const name = (input.value || '').trim();
+						if (!name) { ui.hideModal(); return; }
+						ui.hideModal();
+
+						dm2.container_mkdir_file({
+							id: container_id,
+							path: view.joinPath(view.fileCwd || '/', name)
+						}).then((res) => {
+							if (res?.ec === 0) {
+								view.showNotification(_('New folder'), _('Created'), 3000, 'success');
+								view.refreshFileManager();
+							} else {
+								view.showNotification(_('New folder'), res?.message || _('Failed'), 6000, 'error');
+							}
+						});
+					}
+				}, [_('Create')])
+			])
+		]);
+	},
+
+	/* -----------------------------------------------------------------
+	 * Container upgrade
+	 * ----------------------------------------------------------------- */
+
+	/**
+	 * Pull the container's image tag and recreate the container on top of it.
+	 * The previous container is renamed rather than deleted so it can be
+	 * restored manually if the new one misbehaves.
+	 */
+	handleUpgrade(ev, container_id) {
+		ev?.preventDefault();
+		const view = this;
+
+		const stepsBox = E('div', {
+			'style': 'max-height:260px; overflow:auto; font-family:monospace; font-size:12px; background:#f7f7f7; padding:8px; border-radius:3px; white-space:pre-wrap;'
+		}, [_('Starting…')]);
+
+		ui.showModal(_('Upgrade container'), [
+			E('p', {}, _('The current image tag will be pulled. If a newer image is found, the container is recreated with its existing configuration.')),
+			E('p', { 'style': 'color:#c00; font-size:0.9em;' }, _('The previous container is kept with an "_old_" suffix so it can be restored manually.')),
+			stepsBox,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', {
+					'class': 'cbi-button cbi-button-positive',
+					'click': () => {
+						const btn = this;
+						btn.disabled = true;
+
+						dm2.container_upgrade({ id: container_id })
+							.then((res) => {
+								const steps = res?.body?.steps || [];
+
+								stepsBox.textContent = steps.length
+									? steps.join('\n')
+									: (res?.body?.message || _('No output'));
+
+								if (res?.code === 200) {
+									view.showNotification(_('Upgrade'), _('Upgrade complete'), 4000, 'success');
+									setTimeout(() => {
+										ui.hideModal();
+										window.location.reload();
+									}, 2000);
+								} else if (res?.code === 304) {
+									view.showNotification(_('Upgrade'), _('Already up to date'), 4000, 'info');
+								} else {
+									view.showNotification(_('Upgrade'),
+										res?.body?.message || _('Upgrade failed'), 8000, 'error');
+									btn.disabled = false;
+								}
+							})
+							.catch((err) => {
+								stepsBox.textContent = err?.message || String(err);
+								view.showNotification(_('Upgrade'), err?.message || String(err), 8000, 'error');
+								btn.disabled = false;
+							});
+					}
+				}, [_('Upgrade')])
+			])
+		]);
+	},
+
 	handleFileUpload(container_id) {
-		const path = document.getElementById('file-path')?.value || '/';
+		const path = this.fileCwd || document.getElementById('file-path')?.value || '/';
+		const view = this;
 
-		const q_params = { path: encodeURIComponent(path) };
-
-		return this.super('handleXHRTransfer', [{
-			q_params: { query: q_params },
+		const ret = this.super('handleXHRTransfer', [{
+			q_params: { query: { path: encodeURIComponent(path) } },
 			method: 'PUT',
 			commandCPath: `/container/archive/put/${container_id}/`,
 			commandDPath: `/containers/${container_id}/archive`,
@@ -1612,6 +2088,13 @@ return dm2.dv.extend({
 			pathElementId: 'file-path',
 			defaultPath: '/'
 		}]);
+
+		/* Re-list once the upload settles so the new file shows up. */
+		Promise.resolve(ret).finally(() => {
+			setTimeout(() => view.refreshFileManager(), 800);
+		});
+
+		return ret;
 	},
 
 	handleFileDownload(container_id) {
@@ -1629,41 +2112,48 @@ return dm2.dv.extend({
 	},
 
 	handleInfoArchive(container_id) {
-		const path = document.getElementById('file-path')?.value || '/';
-		const fileTextarea = document.getElementById('container-file-text');
-
-		if (!fileTextarea) return;
+		const path = this.fileCwd || document.getElementById('file-path')?.value || '/';
+		const view = this;
 
 		return dm2.container_info_archive({ id: container_id, query: { path: path } })
 			.then((response) => {
 				if (response?.code >= 300) {
-					fileTextarea.value = _('Path error') + '\n' + (response?.body?.message || _('Unknown error'));
-					this.showNotification(_('Error'), [response?.body?.message || _('Path error')], 7000, 'error');
+					view.showNotification(_('Inspect'), [response?.body?.message || _('Path error')], 7000, 'error');
 					return false;
 				}
 
-				// check response?.headers?.entries?.length in case fetch API is used 
-				if (!response.headers || response?.headers?.entries?.length == 0) return true;
+				// check response?.headers?.entries?.length in case fetch API is used
+				if (!response.headers || response?.headers?.entries?.length == 0)
+					return true;
 
 				let fileInfo;
 				try {
-					fileInfo = JSON.parse(atob(response?.headers?.get?.('x-docker-container-path-stat') || response?.headers?.['x-docker-container-path-stat']));
-					fileTextarea.value = 
-						`name: ${fileInfo?.name}\n` +
-						`size: ${fileInfo?.size}\n` +
-						`mode: ${this.modeToRwx(fileInfo?.mode)}\n` +
-						`mtime: ${fileInfo?.mtime}\n` +
-						`linkTarget: ${fileInfo?.linkTarget}\n`;
+					fileInfo = JSON.parse(atob(response?.headers?.get?.('x-docker-container-path-stat')
+						|| response?.headers?.['x-docker-container-path-stat']));
+
+					const lines = [
+						`name: ${fileInfo?.name}`,
+						`size: ${fileInfo?.size}`,
+						`mode: ${view.modeToRwx(fileInfo?.mode)}`,
+						`mtime: ${fileInfo?.mtime}`,
+						`linkTarget: ${fileInfo?.linkTarget}`
+					];
+
+					ui.showModal(_('Path info'), [
+						E('pre', { 'style': 'white-space:pre-wrap; word-break:break-all;' }, lines.join('\n')),
+						E('div', { 'class': 'right' }, [
+							E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Close')])
+						])
+					]);
 				} catch {
-					this.showNotification(_('Missing header or CORS interfering'), ['X-Docker-Container-Path-Stat'], 5000, 'notice');
+					view.showNotification(_('Inspect'), [_('Missing header or CORS interfering') + ': X-Docker-Container-Path-Stat'], 5000, 'notice');
 				}
 
 				return true;
 			})
 			.catch((err) => {
 				const errorMsg = err?.message || String(err) || _('Path error');
-				fileTextarea.value = _('Path error') + '\n' + errorMsg;
-				this.showNotification(_('Error'), [errorMsg], 7000, 'error');
+				view.showNotification(_('Inspect'), [errorMsg], 7000, 'error');
 				return false;
 			});
 	},

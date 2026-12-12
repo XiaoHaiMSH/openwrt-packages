@@ -33,13 +33,13 @@ return dm2.dv.extend({
 	},
 
 	render([containers, images, networks]) {
-		if (containers?.code !== 200) {
-			return E('div', {}, [ containers?.body?.message ]);
-		}
+		/* When the daemon is stopped, keep the page and disable its controls
+		   instead of replacing everything with an error message. */
+		this.daemonDown = this.isDaemonDown(containers);
 
-		let container_list = containers.body;
-		let network_list = networks.body;
-		let image_list = images.body;
+		let container_list = this.daemonDown || !Array.isArray(containers?.body) ? [] : containers.body;
+		let network_list = this.daemonDown || !Array.isArray(networks?.body) ? [] : networks.body;
+		let image_list = this.daemonDown || !Array.isArray(images?.body) ? [] : images.body;
 
 		const view = this;
 		let containerTable;
@@ -71,9 +71,11 @@ return dm2.dv.extend({
 		const refresh = () => {
 			if (pollPending) return pollPending;
 			pollPending = view.load().then(([containers2, images2, networks2]) => {
-				image_list = images2.body;
-				container_list = containers2.body;
-				network_list = networks2.body;
+				/* The daemon may have stopped between two polls. */
+				const down = view.isDaemonDown(containers2);
+				image_list = (!down && Array.isArray(images2?.body)) ? images2.body : [];
+				container_list = (!down && Array.isArray(containers2?.body)) ? containers2.body : [];
+				network_list = (!down && Array.isArray(networks2?.body)) ? networks2.body : [];
 				m.data = new m.data.constructor({ container: view.getContainersTable(container_list, image_list, network_list), prune: {} });
 
 				const totals = calculateTotals();
@@ -154,14 +156,43 @@ return dm2.dv.extend({
 			window.location.href = `${view.dockerman_url}/container_new`;
 		};
 
+		/* Bulk actions operate on the checked rows. Selection lives in
+		   view.selectedContainers and is filled by the checkbox column. */
+		view.selectedContainers = {};
+
+		conSec.bulkActions = [
+			{ label: _('Start'), action: 'start', style: 'positive' },
+			{ label: _('Restart'), action: 'restart', style: 'neutral' },
+			{ label: _('Stop'), action: 'stop', style: 'neutral' },
+			{ label: _('Kill'), action: 'kill', style: 'negative' },
+			{ label: _('Remove'), action: 'remove', style: 'negative' },
+		];
+
+		conSec.renderBulkActions = function() {
+			return E('div', { 'style': 'display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0;' }, [
+				E('strong', { 'style': 'margin-right:6px;' }, [_('With selected:')]),
+				...conSec.bulkActions.map(ba => E('button', {
+					'class': `cbi-button cbi-button-${ba.style}`,
+					'click': L.bind(() => view.runBulkAction(ba.action), view)
+				}, [ba.label]))
+			]);
+		};
+
 		conSec.renderRowActions = function(sid) {
 			const cont = this.map.data.data[sid];
 			return view.buildContainerActions(cont);
 		}
 
+		o = conSec.option(form.DummyValue, '_selected', '');
+		o.width = '1%';
+
 		o = conSec.option(form.DummyValue, 'cid', _('Container'));
 		o = conSec.option(form.DummyValue, 'State', _('State'));
+		o = conSec.option(form.DummyValue, 'Usage', _('CPU / Memory / Net'));
+		o.rawhtml = true;
 		o = conSec.option(form.DummyValue, 'Networks', _('Networks'));
+		o.rawhtml = true;
+		o = conSec.option(form.DummyValue, 'Mounts', _('Mounts'));
 		o.rawhtml = true;
 		o = conSec.option(form.DummyValue, 'Ports', _('Ports'));
 		o.rawhtml = true;
@@ -169,11 +200,321 @@ return dm2.dv.extend({
 		o.width = 200;
 		o = conSec.option(form.DummyValue, 'Created', _('Created'));
 
-		poll.add(L.bind(() => { refresh(); }, this), 10);
+		/* Live usage polling for the running containers on this page.
+		   A getter is used because refresh() replaces container_list. */
+		if (!this.daemonDown)
+			this.startUsagePolling(() => container_list);
+
+		if (!this.daemonDown)
+			poll.add(L.bind(() => { refresh(); }, this), 10);
 
 		this.insertOutputFrame(conSec, m);
-		return m.render();
 
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				/* Keep the empty table visible but inert, and explain why. */
+				rendered.insertBefore(this.buildDaemonDownBanner(containers), rendered.firstChild);
+				this.disableControls(rendered);
+				return rendered;
+			}
+
+			/* Put the bulk action bar above the table. */
+			if (conSec.renderBulkActions && rendered?.firstChild) {
+				rendered.insertBefore(conSec.renderBulkActions(), rendered.firstChild);
+			}
+
+			/* Restore the usage figures for the freshly built rows. */
+			Promise.resolve().then(() => this.repaintUsageCells());
+
+			/* Sizes are expensive; fill them in once the table is visible. */
+			Promise.resolve().then(() => this.fillContainerSizes());
+			return rendered;
+		});
+
+	},
+
+	/**
+	 * Start a poll loop that keeps the "CPU / Memory / Net" column of the
+	 * container list up to date.
+	 *
+	 * Each running container is sampled individually because the Docker stats
+	 * endpoint is per container. Samples are throttled and skipped while the
+	 * previous request is still in flight, so a slow daemon cannot pile up
+	 * requests.
+	 *
+	 * @param {Function} getContainers - returns the containers currently rendered
+	 */
+	startUsagePolling(getContainers) {
+		const view = this;
+
+		this.usageState = this.usageState || {};
+		this.usagePending = this.usagePending || false;
+
+		const INTERVAL = 15; // seconds
+
+		const tick = () => {
+			if (this.usagePending)
+				return Promise.resolve();
+
+			const current = (typeof getContainers === 'function') ? getContainers() : getContainers;
+			const running = (Array.isArray(current) ? current : [])
+				.filter(c => c?.State === 'running');
+
+			if (!running.length)
+				return Promise.resolve();
+
+			this.usagePending = true;
+
+			const jobs = running.map(cont => {
+				const state = this.usageState[cont.Id] || {};
+
+				return dm2.container_stats({ id: cont.Id, query: { stream: false, 'one-shot': true } })
+					.then((res) => {
+						if (res?.code !== 200 || !res.body)
+							return;
+
+						const sample = res.body;
+						const now = Date.now();
+
+						const cpu = view.calculateCPUUsage(sample, state.lastSample);
+						const mem = view.calculateMemoryUsage(sample);
+						const net = view.calculateNetworkIO(sample);
+
+						/* Rates need a previous sample; on the first pass we
+						   only record the counters and show the totals. */
+						let rxRate = null;
+						let txRate = null;
+
+						if (state.lastNet && state.lastTime) {
+							const elapsed = (now - state.lastTime) / 1000;
+							if (elapsed > 0) {
+								rxRate = (net.rx - state.lastNet.rx) / elapsed;
+								txRate = (net.tx - state.lastNet.tx) / elapsed;
+							}
+						}
+
+						this.usageState[cont.Id] = {
+							lastSample: sample,
+							lastNet: net,
+							lastTime: now
+						};
+
+						view.renderUsageCell(cont.Id, { cpu, mem, net, rxRate, txRate });
+					})
+					.catch(() => { /* a stopped container simply stops updating */ });
+			});
+
+			return Promise.all(jobs).finally(() => { this.usagePending = false; });
+		};
+
+		/* Prime the counters so the first visible update already has rates,
+		   and register the poll loop exactly once even though render() runs
+		   again on every refresh. */
+		tick().then(() => {
+			if (this.usagePollRegistered)
+				return;
+
+			this.usagePollRegistered = true;
+
+			setTimeout(() => {
+				tick();
+				poll.add(L.bind(tick, this), INTERVAL);
+			}, 2000);
+		});
+	},
+
+	/**
+	 * Re-paint the usage cells from the last known samples.
+	 *
+	 * render() rebuilds the table, so the cells come back empty and have to
+	 * be filled again before the next poll tick.
+	 */
+	repaintUsageCells() {
+		const state = this.usageState || {};
+
+		for (const [id, entry] of Object.entries(state)) {
+			const cell = document.getElementById(`usage-${id}`);
+			if (!cell) continue;
+
+			const sample = entry.lastSample;
+			if (!sample) continue;
+
+			this.renderUsageCell(id, {
+				cpu: this.calculateCPUUsage(sample, null),
+				mem: this.calculateMemoryUsage(sample),
+				net: entry.lastNet,
+				rxRate: null,
+				txRate: null
+			});
+		}
+	},
+
+	/**
+	 * Write the usage figures into the row's usage cell.
+	 *
+	 * @param {string} id - container id
+	 * @param {Object} usage - { cpu, mem, net, rxRate, txRate }
+	 */
+	renderUsageCell(id, usage) {
+		const cell = document.getElementById(`usage-${id}`);
+		if (!cell) return;
+
+		const lines = [];
+
+		if (usage.cpu)
+			lines.push(E('div', {}, [`CPU: ${usage.cpu.percentage.toFixed(2)}%`]));
+
+		if (usage.mem) {
+			lines.push(E('div', {}, [
+				`MEM: ${this.niceBytes(usage.mem.used)} / ${this.niceBytes(usage.mem.limit)}`,
+				E('div', {
+					'style': 'height:4px; background:#e0e0e0; border-radius:2px; margin-top:2px;',
+					'title': `${usage.mem.percentage.toFixed(1)}%`
+				}, [
+					E('div', {
+						'style': `height:4px; width:${usage.mem.percentage.toFixed(1)}%; background:#2dce89; border-radius:2px;`
+					}, [])
+				])
+			]));
+		}
+
+		if (usage.rxRate != null || usage.txRate != null) {
+			lines.push(E('div', {}, [
+				`↑${this.niceBytes(usage.txRate || 0)}/s ↓${this.niceBytes(usage.rxRate || 0)}/s`
+			]));
+		} else if (usage.net) {
+			lines.push(E('div', {}, [
+				`↑${this.niceBytes(usage.net.tx)} ↓${this.niceBytes(usage.net.rx)}`
+			]));
+		}
+
+		cell.innerHTML = '';
+		if (!lines.length) {
+			cell.appendChild(E('em', { 'style': 'color:#999;' }, '-'));
+			return;
+		}
+
+		cell.appendChild(E('div', { 'style': 'font-size:0.85em; font-family:monospace; line-height:1.35;' }, lines));
+	},
+
+	/**
+	 * Run one action against every selected container.
+	 *
+	 * The Docker API has no batch endpoint, so the calls are issued one after
+	 * another and the outcome is summarised in a single notification.
+	 *
+	 * @param {string} action - start, restart, stop, kill or remove
+	 */
+	runBulkAction(action) {
+		const view = this;
+		const ids = Object.keys(this.selectedContainers || {});
+
+		if (!ids.length) {
+			this.showNotification(_('With selected'), _('No container selected'), 4000, 'warning');
+			return Promise.resolve();
+		}
+
+		const methods = {
+			start: dm2.container_start,
+			restart: dm2.container_restart,
+			stop: dm2.container_stop,
+			kill: dm2.container_kill,
+			remove: dm2.container_remove,
+		};
+
+		const labels = {
+			start: _('Start'),
+			restart: _('Restart'),
+			stop: _('Stop'),
+			kill: _('Kill'),
+			remove: _('Remove'),
+		};
+
+		const method = methods[action];
+		if (!method) return Promise.resolve();
+
+		const confirmMessage = _('Apply "%s" to %d container(s)?').format(labels[action], ids.length);
+
+		ui.showModal(labels[action], [
+			E('p', {}, confirmMessage),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'cbi-button', 'click': () => ui.hideModal() }, [_('Cancel')]),
+				' ',
+				E('button', {
+					'class': `cbi-button cbi-button-${action === 'remove' || action === 'kill' ? 'negative' : 'positive'}`,
+					'click': () => {
+						ui.hideModal();
+
+						const failures = [];
+						let done = 0;
+
+						const next = (idx) => {
+							if (idx >= ids.length) {
+								if (failures.length) {
+									view.showNotification(labels[action],
+										_('%d succeeded, %d failed').format(done, failures.length)
+											+ ': ' + failures.join('; '),
+										8000, 'warning');
+								} else {
+									view.showNotification(labels[action],
+										_('%d succeeded').format(done), 4000, 'success');
+								}
+
+								view.selectedContainers = {};
+								window.location.reload();
+								return;
+							}
+
+							const id = ids[idx];
+
+							return method({ id: id, query: action === 'remove' ? { force: false } : {} })
+								.then((res) => {
+									if (res?.code >= 300)
+										failures.push(`${id.substring(0, 12)}: ${res?.body?.message || res.code}`);
+									else
+										done++;
+								})
+								.catch((err) => {
+									failures.push(`${id.substring(0, 12)}: ${err?.message || err}`);
+								})
+								.finally(() => next(idx + 1));
+						};
+
+						next(0);
+					}
+				}, [labels[action]])
+			])
+		]);
+
+		return Promise.resolve();
+	},
+
+	/**
+	 * Fill the per-container size line from /system/df.
+	 *
+	 * The daemon walks every layer to answer this, so it is deliberately not
+	 * part of the normal page load and failures are silent.
+	 */
+	fillContainerSizes() {
+		const view = this;
+
+		return dm2.docker_df()
+			.then((res) => {
+				if (res?.code !== 200) return;
+
+				for (const item of (res?.body?.Containers || [])) {
+					const el = document.getElementById(`container-size-${(item?.Id || '').substring(0, 12)}`);
+					if (!el) continue;
+
+					const rw = item?.SizeRw ?? 0;
+					const rootfs = item?.SizeRootFs ?? 0;
+
+					el.textContent = `Size: ${view.niceBytes(rw)} / ${view.niceBytes(rootfs)}`;
+					el.title = `${_('Writable layer')}: ${view.niceBytes(rw)}\n`
+						+ `${_('Root filesystem (includes image)')}: ${view.niceBytes(rootfs)}`;
+				}
+			})
+			.catch((err) => { console.warn('df failed', err); });
 	},
 
 	buildContainerActions(cont, idx) {
@@ -311,6 +652,47 @@ return dm2.dv.extend({
 		}, E('div', btns));
 	},
 
+	/**
+	 * Render the container's bind mounts and volumes as links into the
+	 * container file manager.
+	 *
+	 * @param {Object} cont - container from /containers/json
+	 * @returns {Element|string}
+	 */
+	buildMountLinks(cont) {
+		const mounts = Array.isArray(cont?.Mounts) ? cont.Mounts : [];
+		if (!mounts.length) return '-';
+
+		const shorten = (path) => {
+			if (!path) return '';
+			return path.split('/').map(seg =>
+				seg.length > 12 ? seg.slice(0, 8) + '…' : seg).join('/');
+		};
+
+		const items = mounts.map(mnt => {
+			const dest = mnt?.Destination || '';
+			const source = mnt?.Source || mnt?.Name || '';
+
+			/* Volumes are not reachable through the container filesystem, so
+			   only bind mounts get a clickable link. */
+			const label = `${shorten(source)} → ${shorten(dest)}`;
+
+			if (mnt?.Type === 'bind' && dest) {
+				return E('div', {}, [
+					E('a', {
+						'href': `${this.dockerman_url}/container/${cont.Id}/file?path=${encodeURIComponent(dest)}`,
+						'title': `${source} → ${dest}`,
+						'style': 'white-space:nowrap;'
+					}, [label])
+				]);
+			}
+
+			return E('div', { 'title': `${source} → ${dest}`, 'style': 'color:#666; white-space:nowrap;' }, [label]);
+		});
+
+		return E('div', { 'style': 'font-size:0.85em;' }, items);
+	},
+
 	buildPortLinks(ports) {
 		// cont.Ports[] from GET /containers/json — flat array.
 		// Published ports have {IP, PrivatePort, PublicPort, Type}.
@@ -367,6 +749,7 @@ return dm2.dv.extend({
 
 	getContainersTable(containers, image_list, network_list) {
 		const data = [];
+		const view = this;
 
 		for (const cont of Array.isArray(containers) ? containers : []) {
 
@@ -386,14 +769,36 @@ return dm2.dv.extend({
 						E('div', { 'style': 'font-size: 0.9em; font-family: monospace; ' }, [`ID: ${shortId}`]),
 					]),
 				E('div', { 'style': 'font-size: 0.85em;' }, [`${dm2.Types['image'].i18n}: ${imageName}`]),
+				/* Size is filled in from /system/df after the table renders. */
+				E('div', {
+					'id': `container-size-${shortId}`,
+					'style': 'font-size: 0.8em; color:#666; font-family:monospace;'
+				}, ['']),
 			])
+
+			const checkbox = E('input', {
+				'type': 'checkbox',
+				'style': 'margin:0;',
+				'checked': view.selectedContainers[cont.Id] ? 'checked' : null,
+				'change': (ev) => {
+					if (ev.target.checked)
+						view.selectedContainers[cont.Id] = true;
+					else
+						delete view.selectedContainers[cont.Id];
+				}
+			});
 
 			// Just push plain data objects without UCI metadata
 			data.push({
 				...cont,
+				_selected: checkbox,
 				cid: cid,
 				_shortId: (cont?.Id || '').substring(0, 12),
+				/* Filled in asynchronously by startUsagePolling(). */
+				Usage: E('div', { 'id': `usage-${cont.Id}`, 'style': 'min-width:150px;' },
+					[E('em', { 'style': 'color:#999;' }, _('waiting…'))]),
 				Networks: this.parseNetworkLinksForContainer(network_list, cont?.NetworkSettings?.Networks || {}, true),
+				Mounts: this.buildMountLinks(cont),
 				Command: cont.Command ? E('div', { 'style': 'word-break: break-all;' }, String(cont.Command)) : '',
 				Created: this.buildTimeString(cont?.Created) || '',
 				Ports: this.buildPortLinks(cont.Ports),

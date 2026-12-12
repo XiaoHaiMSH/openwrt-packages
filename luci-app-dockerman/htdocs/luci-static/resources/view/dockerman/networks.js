@@ -21,11 +21,12 @@ return dm2.dv.extend({
 	},
 
 	render([networks, containers]) {
-		if (networks?.code !== 200) {
-			return E('div', {}, [ networks?.body?.message ]);
-		}
+		/* Keep the page and disable its controls when the daemon is stopped. */
+		this.daemonDown = this.isDaemonDown(networks);
 
-		let network_list = this.getNetworksTable(networks.body, containers.body);
+		let network_list = this.daemonDown || !Array.isArray(networks?.body)
+			? []
+			: this.getNetworksTable(networks.body, containers?.body || []);
 		// let container_list = containers.body;
 		const view = this; // Capture the view context
 
@@ -36,7 +37,11 @@ return dm2.dv.extend({
 		const refresh = () => {
 			if (pollPending) return pollPending;
 			pollPending = view.load().then(([networks2, containers2]) => {
-				network_list = view.getNetworksTable(networks2.body, containers2.body);
+				/* The daemon may have stopped between two polls. */
+				const down = view.isDaemonDown(networks2);
+				network_list = (!down && Array.isArray(networks2?.body))
+					? view.getNetworksTable(networks2.body, containers2?.body || [])
+					: [];
 				// container_list = containers2.body;
 				m.data = new m.data.constructor({network: network_list, prune: {}});
 
@@ -194,7 +199,13 @@ return dm2.dv.extend({
 
 		this.insertOutputFrame(s, m);
 
-		return m.render();
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				rendered.insertBefore(this.buildDaemonDownBanner(networks), rendered.firstChild);
+				this.disableControls(rendered);
+			}
+			return rendered;
+		});
 	},
 
 	handleSave: null,

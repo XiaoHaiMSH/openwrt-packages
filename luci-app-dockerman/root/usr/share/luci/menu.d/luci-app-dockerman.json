@@ -106,6 +106,17 @@
 		}
 	},
 
+	"admin/docker/container/*/file": {
+		"title_hide": "Container",
+		"action": {
+			"type": "view",
+			"path": "dockerman/container"
+		},
+		"depends": {
+			"acl": [ "luci-app-dockerman" ]
+		}
+	},
+
 	"admin/docker/containers": {
 		"title": "Containers",
 		"order": 3,

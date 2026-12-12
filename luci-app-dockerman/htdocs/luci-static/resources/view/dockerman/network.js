@@ -25,7 +25,10 @@ return dm2.dv.extend({
 	},
 
 	render([network, containers]) {
-		if (network?.code !== 200) {
+		/* Daemon down keeps the page (disabled); a missing network does not. */
+		this.daemonDown = this.isDaemonDown(network);
+
+		if (!this.daemonDown && network?.code !== 200) {
 			window.location.href = `${this.dockerman_url}/networks`;
 			return;
 		}
@@ -155,7 +158,17 @@ return dm2.dv.extend({
 			return this.insertOutputFrame(null, null);
 		}, this);
 
-		return m.render();
+		return m.render().then((rendered) => {
+			if (this.daemonDown) {
+				const wrapper = E('div', {}, [
+					this.buildDaemonDownBanner(network),
+					rendered
+				]);
+				this.disableControls(wrapper);
+				return wrapper;
+			}
+			return rendered;
+		});
 	},
 
 	handleSave: null,

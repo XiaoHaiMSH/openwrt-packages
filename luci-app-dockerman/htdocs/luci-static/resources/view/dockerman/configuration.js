@@ -22,6 +22,23 @@ return L.view.extend({
 
 		t = s.tab('globals', _('Globals'));
 
+		/* Auto start toggles the init script's rc.d symlink, which is what
+		   actually controls whether dockerd comes up at boot. */
+		o = s.taboption('globals', form.Flag, 'auto_start',
+			_('Auto start'),
+			_('Start the Docker daemon automatically at boot.'));
+		o.rmempty = false;
+		o.default = '0';
+		o.write = function(section_id, value) {
+			const enable = (value === '1' || value === 1 || value === true);
+
+			return L.resolveDefault(fs.exec('/etc/init.d/dockerd', [enable ? 'enable' : 'disable']), {})
+				.then(() => {
+					/* Persist the flag too so the form shows the right state. */
+					return this.super('write', [section_id, value]);
+				});
+		};
+
 		o = s.taboption('globals', form.Flag, 'buildkit',
 			_('Enable BuildKit'),
 			_('BuildKit is an improved backend to replace the legacy builder.'));
