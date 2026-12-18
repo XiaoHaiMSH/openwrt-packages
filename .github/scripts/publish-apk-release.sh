@@ -181,7 +181,7 @@ notes_file="$temp_dir/release-notes.md"
 	printf -- '- SDK 目标：%s\n' "$SDK_TARGET"
 	printf -- '- 本次编译：%s\n' "${PACKAGES_DISPLAY:-未指定}"
 	printf -- '- 源提交：%s\n' "$SOURCE_SHA"
-	printf -- '- APK 索引：%s\n\n' "$(if [[ "$signed" == true ]]; then echo 'packages.adb（已签名，附 public-key.pem）'; else echo 'packages.adb（未签名）'; fi)"
+	printf '\n'
 	printf '## 软件包列表\n\n'
 	printf '| 软件包 | 版本 |\n| --- | --- |\n'
 	while IFS= read -r name; do
