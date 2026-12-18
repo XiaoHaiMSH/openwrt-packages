@@ -160,7 +160,17 @@ read -r url ref extra <<<"$UPSTREAM"
 
 clone_args=(--quiet --depth=1)
 if [[ -n "$ref" ]]; then clone_args+=(--branch "$ref"); fi
-git -c advice.detachedHead=false clone "${clone_args[@]}" "$url" "$up" || die "clone failed: $url${ref:+ (ref: $ref)}"
+cloned=0
+for attempt in 1 2 3; do
+  rm -rf -- "$up"
+  if git -c advice.detachedHead=false clone "${clone_args[@]}" "$url" "$up"; then
+    cloned=1
+    break
+  fi
+  echo "::warning::clone failed (attempt $attempt/3): $url${ref:+ (ref: $ref)}"
+  (( attempt < 3 )) && sleep $((attempt * 2))
+done
+[[ "$cloned" == 1 ]] || die "clone failed: $url${ref:+ (ref: $ref)}"
 sha="$(git -C "$up" rev-parse --short=7 HEAD)"
 label="$(sed -E 's#^(https?://[^/]+/|git@[^:]+:)##; s#/+$##; s#\.git$##' <<<"$url")"
 
