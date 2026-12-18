@@ -1,0 +1,202 @@
+name: 编译并发布单个平台
+
+# 单个平台的“编译 → 发布”流程，由 Build-APK-Packages.yml 按平台调用。
+# 编译与发布拆成两个 job：编译 job 会运行第三方软件包的构建脚本，只给只读权限、
+# 也拿不到签名私钥；只有发布 job 才有写权限和私钥，且只运行本仓库自己的脚本。
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      platform_name:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+      sdk_base:
+        type: string
+        required: true
+      sdk_path:
+        type: string
+        required: true
+      sdk_prefix:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      subtarget:
+        type: string
+        required: true
+      packages:
+        description: 需要编译的包目录（逗号分隔），为空则只做发布阶段的清理
+        type: string
+        required: false
+        default: ''
+      removed:
+        description: 仓库里已删除、需要从 Release 清理的包目录（逗号分隔）
+        type: string
+        required: false
+        default: ''
+      packages_hash:
+        description: 本次编译内容的指纹，用于 dl 缓存 key
+        type: string
+        required: false
+        default: ''
+    secrets:
+      APK_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 编译 (${{ inputs.platform_name }})
+    if: inputs.packages != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    outputs:
+      has_artifact: ${{ steps.check.outputs.has_artifact }}
+      failed: ${{ steps.check.outputs.failed }}
+    steps:
+      - name: 检出待编译提交
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 安装 SDK 依赖
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends \
+            build-essential clang flex bison g++ gawk gettext git \
+            libelf-dev libncurses-dev libssl-dev python3 python3-setuptools \
+            rsync swig time unzip wget xsltproc zip zlib1g-dev zstd
+
+      - name: 修正软件包文件权限
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          mapfile -t selected_packages < <(printf '%s\n' "$PACKAGES" | tr ', \t\r' '\n\n\n\n' | awk 'NF')
+          .github/scripts/fix-package-permissions.sh "${selected_packages[@]}"
+          if ! git diff --quiet; then
+            echo "::warning::检测到软件包文件权限已被自动修正，建议提交权限变更："
+            git diff --name-only
+          fi
+
+      - name: 准备 ImmortalWrt SDK
+        uses: ./.github/actions/setup-sdk
+        with:
+          platform: ${{ inputs.platform }}
+          sdk_base: ${{ inputs.sdk_base }}
+          sdk_path: ${{ inputs.sdk_path }}
+          sdk_prefix: ${{ inputs.sdk_prefix }}
+
+      - name: 缓存软件包下载
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/immortalwrt-dl/${{ inputs.platform }}
+          key: immortalwrt-dl-${{ inputs.platform }}-${{ inputs.packages_hash }}
+          restore-keys: |
+            immortalwrt-dl-${{ inputs.platform }}-
+
+      - name: 准备软件包下载目录
+        run: |
+          mkdir -p "$HOME/.cache/immortalwrt-dl/${{ inputs.platform }}"
+          rm -rf "$SDK_ROOT/dl"
+          ln -s "$HOME/.cache/immortalwrt-dl/${{ inputs.platform }}" "$SDK_ROOT/dl"
+
+      - name: 编译软件包
+        id: build
+        continue-on-error: true
+        env:
+          OUTPUT_DIR: ${{ runner.temp }}/apk-output
+          PACKAGES: ${{ inputs.packages }}
+          TARGET: ${{ inputs.target }}
+          SUBTARGET: ${{ inputs.subtarget }}
+        run: .github/scripts/build-apk-packages.sh
+
+      - name: 检查编译产物
+        id: check
+        env:
+          OUTPUT_DIR: ${{ runner.temp }}/apk-output
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        run: |
+          if [[ -s "$OUTPUT_DIR/APK-MANIFEST.tsv" ]]; then
+            echo "has_artifact=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_artifact=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$BUILD_OUTCOME" == failure ]]; then
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 上传编译产物
+        if: steps.check.outputs.has_artifact == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-output-${{ inputs.platform }}
+          path: ${{ runner.temp }}/apk-output
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: 发布 (${{ inputs.platform_name }})
+    needs: build
+    if: ${{ !cancelled() && (needs.build.outputs.has_artifact == 'true' || inputs.removed != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ inputs.release_tag }}
+      cancel-in-progress: false
+    steps:
+      - name: 检出待发布提交
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 准备 APK 工具
+        uses: ./.github/actions/setup-sdk
+        with:
+          platform: ${{ inputs.platform }}
+          sdk_base: ${{ inputs.sdk_base }}
+          sdk_path: ${{ inputs.sdk_path }}
+          sdk_prefix: ${{ inputs.sdk_prefix }}
+          host_only: 'true'
+
+      - name: 下载编译产物
+        if: needs.build.outputs.has_artifact == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-output-${{ inputs.platform }}
+          path: ${{ runner.temp }}/apk-output
+
+      - name: 更新发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TITLE: OpenWrt 软件包 (${{ inputs.platform_name }})
+          SOURCE_SHA: ${{ github.sha }}
+          ARTIFACT_DIR: ${{ runner.temp }}/apk-output
+          APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}
+        run: |
+          export APK_BIN="$SDK_ROOT/staging_dir/host/bin/apk"
+          .github/scripts/publish-apk-release.sh
+
+      # 部分包失败时仍然发布成功的那些，但整个 workflow 要标红提醒。
+      - name: 有软件包编译失败时标红
+        if: needs.build.outputs.failed == 'true'
+        run: |
+          echo "::error::有软件包编译失败，详见上方日志与运行摘要"
+          exit 1

@@ -1,155 +1,99 @@
 #!/usr/bin/env bash
+# 公共函数，由其他脚本 source 引用，不要直接执行。
 
 CI_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-CI_REPO_ROOT="${REPO_ROOT:-$(cd -- "$CI_SCRIPT_DIR/../.." && pwd)}"
+CI_REPO_ROOT="${CI_REPO_ROOT:-${REPO_ROOT:-$(cd -- "$CI_SCRIPT_DIR/../.." && pwd)}}"
 
-ci_write_output() {
-	local name="$1"
-	local value="$2"
-
-	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
-	printf '%s=%s\n' "$name" "$value" >> "$GITHUB_OUTPUT"
+ci_log() { printf '%s\n' "$*" >&2; }
+ci_warn() { printf '::warning::%s\n' "$*" >&2; }
+ci_die() {
+	printf '::error::%s\n' "$*" >&2
+	exit 1
 }
 
-ci_require_commit_sha() {
-	local sha="$1"
-
-	[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
-		printf '无效的 Git 提交 SHA：%s\n' "$sha" >&2
-		return 1
-	}
+# 把逗号 / 空格 / 换行分隔的列表（stdin）拆成一行一个。
+ci_split_list() {
+	tr ', \t\r' '\n\n\n\n' | awk 'NF'
 }
 
+ci_join() {
+	local IFS=,
+	printf '%s' "$*"
+}
+
+# 仓库根目录下所有带 Makefile 的一级目录，即“软件包目录”。
 ci_discover_packages() {
 	find "$CI_REPO_ROOT" -mindepth 2 -maxdepth 2 -type f -name Makefile \
 		-printf '%h\n' |
 		sed "s#^$CI_REPO_ROOT/##" |
 		awk -F / '$1 !~ /^\./' |
-		sort -u
+		LC_ALL=C sort -u
 }
 
-ci_make_value() {
-	local package_dir="$1"
-	local variable="$2"
-	local makefile="$CI_REPO_ROOT/$package_dir/Makefile"
-	local value
-
-	value="$(sed -n "s/^${variable}:=//p" "$makefile" | head -n1)"
-	if [[ "$variable" == PKG_VERSION && "$value" == *"\$("* ]]; then
-		# Evaluate version expressions without loading the OpenWrt build includes.
-		{
-			awk '/^PKG_(NAME|UPSTREAM_VERSION|VERSION|RELEASE):=/' "$makefile"
-			printf "\nci-print-version:\n\t@printf '%%s\\\\n' '\$(PKG_VERSION)'\n"
-		} | make --no-print-directory -rRs -f - ci-print-version
-	else
-		printf '%s\n' "$value"
-	fi
+# 读取 Makefile 里第一处 VAR:=value（不展开变量）。
+ci_makefile_var() {
+	awk -v var="$2" '
+		$0 ~ "^" var "[[:space:]]*:?=" {
+			sub("^" var "[[:space:]]*:?=[[:space:]]*", "")
+			sub("[[:space:]]*#.*$", "")
+			sub("[[:space:]]+$", "")
+			print
+			exit
+		}' "$CI_REPO_ROOT/$1/Makefile"
 }
 
-ci_package_name() {
-	local package_dir="$1"
-	local name
-
-	name="$(ci_make_value "$package_dir" PKG_NAME)"
-	if [[ -z "$name" ]] && grep -q 'luci\.mk' "$CI_REPO_ROOT/$package_dir/Makefile" 2>/dev/null; then
-		# luci.mk 默认使用目录名作为 PKG_NAME
-		name="${package_dir##*/}"
-	fi
-	[[ -n "$name" ]] || {
-		printf 'PKG_NAME not found in %s/Makefile\n' "$package_dir" >&2
-		return 1
-	}
-	printf '%s\n' "$name"
-}
-
+# 一个目录最终会产出哪些 apk 包名（不含 i18n）。
+# 优先级：目录内 APK-PACKAGES 清单 > luci.mk（PKG_NAME 或目录名）
+#       > Makefile 里的 define Package/<name> > PKG_NAME > 目录名。
+# 注意：docker-compose 目录的 PKG_NAME 是 compose，但产出的包叫 docker-compose，
+# 所以必须看 define Package，不能只看 PKG_NAME。
 ci_package_names() {
-	local package_dir="$1"
-	local manifest="$CI_REPO_ROOT/$package_dir/APK-PACKAGES"
-	local name
-	local -a names=()
-	local -A seen=()
+	local dir=$1
+	local makefile="$CI_REPO_ROOT/$dir/Makefile"
+	local manifest="$CI_REPO_ROOT/$dir/APK-PACKAGES"
+	local names pkg
 
-	if [[ ! -f "$manifest" ]]; then
-		ci_package_name "$package_dir"
-		return
+	if [[ -f $manifest ]]; then
+		awk '{ sub(/#.*/, "") } NF { print $1 }' "$manifest" | awk '!seen[$0]++'
+		return 0
 	fi
 
-	while IFS= read -r name || [[ -n "$name" ]]; do
-		[[ -n "$name" ]] || continue
-		[[ "$name" == \#* ]] && continue
-		[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || {
-			printf 'Invalid package name in %s: %s\n' "$manifest" "$name" >&2
-			return 1
-		}
-		[[ -z "${seen[$name]:-}" ]] || {
-			printf 'Duplicate package name in %s: %s\n' "$manifest" "$name" >&2
-			return 1
-		}
-		seen["$name"]=1
-		names+=("$name")
-	done < "$manifest"
-
-	(( ${#seen[@]} > 0 )) || {
-		printf 'No package names in %s\n' "$manifest" >&2
-		return 1
-	}
-	printf '%s\n' "${names[@]}"
-}
-
-ci_luci_translation_name() {
-	local package_dir="$1"
-	local name
-
-	name="$(ci_package_name "$package_dir")" || return 1
-	if [[ "$name" == luci-app-* && -d "$CI_REPO_ROOT/$package_dir/po/zh_Hans" ]]; then
-		printf 'luci-i18n-%s-zh-cn\n' "${name#luci-app-}"
+	if grep -Eq 'luci\.mk' "$makefile"; then
+		pkg="$(ci_makefile_var "$dir" PKG_NAME)"
+		printf '%s\n' "${pkg:-$dir}"
+		return 0
 	fi
-}
 
-ci_package_version() {
-	local package_dir="$1"
-	local version release
-
-	version="$(ci_make_value "$package_dir" PKG_VERSION)"
-	release="$(ci_make_value "$package_dir" PKG_RELEASE)"
-	if [[ -z "$version" ]]; then
-		printf '自动\n'
-	elif [[ "$release" =~ ^[0-9]+$ ]]; then
-		printf '%s-r%s\n' "$version" "$release"
-	else
-		printf '%s\n' "$version"
+	names="$(sed -n 's#^define Package/\([A-Za-z0-9._+-]\{1,\}\)[[:space:]]*$#\1#p' "$makefile" | awk '!seen[$0]++')"
+	if [[ -n $names ]]; then
+		printf '%s\n' "$names"
+		return 0
 	fi
+
+	pkg="$(ci_makefile_var "$dir" PKG_NAME)"
+	printf '%s\n' "${pkg:-$dir}"
 }
 
-ci_join_csv() {
-	local IFS=,
-	printf '%s\n' "$*"
+# luci-app-* 且带中文翻译（po/zh_Hans 或 po/zh-cn）时，额外产出 luci-i18n-*-zh-cn。
+ci_i18n_names() {
+	local dir=$1 name
+	if [[ ! -d "$CI_REPO_ROOT/$dir/po/zh_Hans" && ! -d "$CI_REPO_ROOT/$dir/po/zh-cn" ]]; then
+		return 0
+	fi
+	while IFS= read -r name; do
+		if [[ $name == luci-app-* ]]; then
+			printf 'luci-i18n-%s-zh-cn\n' "${name#luci-app-}"
+		fi
+	done < <(ci_package_names "$dir")
 }
 
-ci_format_csv() {
-	awk -v value="$1" 'BEGIN {
-		n = split(value, fields, /,[[:space:]]*/)
-		for (i = 1; i <= n; i++) {
-			if (fields[i] == "") continue
-			printf "%s%s", count++ ? ", " : "", fields[i]
-		}
-		print ""
-	}'
+# 目录 + 提交 → git tree 哈希；目录内容不变则哈希不变，用来判断“有没有变化”。
+ci_tree_hash() {
+	git -C "$CI_REPO_ROOT" rev-parse --verify --quiet "$2:$1"
 }
 
-ci_packages_from_paths() {
-	local path package
-	declare -A seen=()
-
-	while IFS= read -r path; do
-		case "$path" in
-			*/README|*/README.md|*/po/templates/*.pot) continue ;;
-		esac
-		[[ "$path" == */* ]] || continue
-		package="${path%%/*}"
-		[[ -f "$CI_REPO_ROOT/$package/Makefile" ]] || continue
-		[[ -z "${seen[$package]:-}" ]] || continue
-		seen["$package"]=1
-		printf '%s\n' "$package"
-	done | sort
+# 列出 Release 资产：id<TAB>name<TAB>size<TAB>digest
+ci_release_assets() {
+	gh api --paginate "repos/$GITHUB_REPOSITORY/releases/tags/$1" \
+		--jq '.assets[] | [.id, .name, .size, (.digest // "")] | @tsv'
 }
