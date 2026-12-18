@@ -6,14 +6,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SYNC_TARGET="${SYNC_TARGET:-all}"
 
 # 上游仓库配置（按需增删）：
-# 名称|仓库地址|分支（留空用默认分支）|包目录列表（空格分隔，可带 @date 或 @版本）
+# 名称|仓库地址|分支|包目录列表（空格分隔，可带 @date 或 @版本）
 UPSTREAMS=(
-	"adguardhome|https://github.com/stevenjoezhang/luci-app-adguardhome||luci-app-adguardhome=.@date"
-	"docker|https://github.com/XiaoHaiSly/luci-app-dockerman||luci-app-dockerman docker-compose docker dockerd containerd runc tini"
-	"homeproxy|https://github.com/XiaoHaiSly/luci-app-homeproxy||luci-app-homeproxy hiddify-core"
-	"lucky|https://github.com/gdy666/luci-app-lucky||luci-app-lucky@date lucky"
+	"adguardhome|https://github.com/stevenjoezhang/luci-app-adguardhome|dev|luci-app-adguardhome=.@date"
+	"docker|https://github.com/XiaoHaiSly/luci-app-dockerman|main|luci-app-dockerman docker-compose docker dockerd containerd runc tini"
+	"homeproxy|https://github.com/XiaoHaiSly/luci-app-homeproxy|main|luci-app-homeproxy hiddify-core"
+	"lucky|https://github.com/gdy666/luci-app-lucky|main|luci-app-lucky@date lucky"
 	"mosdns|https://github.com/sbwml/luci-app-mosdns|v5|luci-app-mosdns@date mosdns geo2txt"
-	"openlist2|https://github.com/sbwml/luci-app-openlist2||luci-app-openlist2@date openlist2"
+	"openlist2|https://github.com/sbwml/luci-app-openlist2|main|luci-app-openlist2@date openlist2"
 )
 
 failed=()
