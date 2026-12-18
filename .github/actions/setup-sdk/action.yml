@@ -1,5 +1,5 @@
-name: Setup ImmortalWrt SDK
-description: 定位、缓存、校验并解压 ImmortalWrt SDK，导出 SDK_ROOT 环境变量。
+name: Setup OpenWrt SDK
+description: 定位、缓存、校验并解压 OpenWrt SDK，导出 SDK_ROOT 环境变量。
 
 inputs:
   platform:
@@ -31,11 +31,11 @@ runs:
       id: locate
       shell: bash
       env:
-        SDK_BASE_URL: https://downloads.immortalwrt.org/${{ inputs.sdk_base }}/targets/${{ inputs.sdk_path }}
+        SDK_BASE_URL: https://downloads.openwrt.org/${{ inputs.sdk_base }}/targets/${{ inputs.sdk_path }}
         SDK_ARCHIVE_PREFIX: ${{ inputs.sdk_prefix }}
       run: |
         set -euo pipefail
-        sums_file="$RUNNER_TEMP/immortalwrt-sha256sums"
+        sums_file="$RUNNER_TEMP/openwrt-sha256sums"
         curl -fsSL --retry 3 "$SDK_BASE_URL/sha256sums" -o "$sums_file"
 
         archive=''
@@ -57,8 +57,8 @@ runs:
     - name: Restore SDK archive cache
       uses: actions/cache@v4
       with:
-        path: ~/.cache/immortalwrt-sdk/${{ inputs.platform }}
-        key: immortalwrt-sdk-${{ inputs.platform }}-${{ steps.locate.outputs.sha256 }}
+        path: ~/.cache/openwrt-sdk/${{ inputs.platform }}
+        key: openwrt-sdk-${{ inputs.platform }}-${{ steps.locate.outputs.sha256 }}
 
     - name: Download and extract SDK
       id: extract
@@ -67,7 +67,7 @@ runs:
         SDK_ARCHIVE: ${{ steps.locate.outputs.archive }}
         SDK_SHA256: ${{ steps.locate.outputs.sha256 }}
         SDK_BASE_URL: ${{ steps.locate.outputs.base_url }}
-        CACHE_DIR: ~/.cache/immortalwrt-sdk/${{ inputs.platform }}
+        CACHE_DIR: ~/.cache/openwrt-sdk/${{ inputs.platform }}
         HOST_ONLY: ${{ inputs.host_only }}
       run: |
         set -euo pipefail
@@ -87,7 +87,7 @@ runs:
         rm -rf "$root"
         mkdir -p "$root"
 
-        find_root() { find "$root" -mindepth 1 -maxdepth 1 -type d -name 'immortalwrt-sdk-*' -print -quit; }
+        find_root() { find "$root" -mindepth 1 -maxdepth 1 -type d -name 'openwrt-sdk-*' -print -quit; }
 
         sdk_root=''
         if [[ "$HOST_ONLY" == true ]]; then

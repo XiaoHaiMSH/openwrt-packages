@@ -57,8 +57,8 @@ jobs:
           FULL_REBUILD_WEEKDAY: '7'
           PLATFORMS: >-
             [
-            {"platform":"arm64","platform_name":"ARM64","release_tag":"snapshots-arm64","sdk_base":"snapshots","sdk_path":"qualcommax/ipq60xx","sdk_prefix":"immortalwrt-sdk-qualcommax-ipq60xx_","target":"qualcommax","subtarget":"ipq60xx"},
-            {"platform":"amd64","platform_name":"AMD64","release_tag":"snapshots-x86_64","sdk_base":"snapshots","sdk_path":"x86/64","sdk_prefix":"immortalwrt-sdk-x86-64_","target":"x86","subtarget":"64"}
+            {"platform":"arm64","platform_name":"ARM64","release_tag":"snapshots-arm64","sdk_base":"snapshots","sdk_path":"qualcommax/ipq60xx","sdk_prefix":"openwrt-sdk-qualcommax-ipq60xx_","target":"qualcommax","subtarget":"ipq60xx"},
+            {"platform":"amd64","platform_name":"AMD64","release_tag":"snapshots-x86_64","sdk_base":"snapshots","sdk_path":"x86/64","sdk_prefix":"openwrt-sdk-x86-64_","target":"x86","subtarget":"64"}
             ]
         run: .github/scripts/resolve-build-packages.sh
 
