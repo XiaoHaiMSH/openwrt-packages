@@ -149,7 +149,7 @@ jobs:
           fi
 
           if [[ -n "$packages_csv" ]]; then
-            gh workflow run build-packages-apk.yml \
+            gh workflow run Build-APK-Packages.yml \
               --repo "$GITHUB_REPOSITORY" \
               --ref "${{ github.ref_name }}" \
               -f "packages=$packages_csv"
