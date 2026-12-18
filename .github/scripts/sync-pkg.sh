@@ -42,6 +42,23 @@ ensure_fields() {
 }
 
 targets=()
+changed_targets=()
+
+write_sync_outputs() {
+	local changed="$1"
+	local effective=false
+	local packages_csv=''
+
+	if [[ "$changed" == true ]] && (( ${#changed_targets[@]} > 0 )); then
+		effective=true
+		packages_csv="$(printf '%s\n' "${changed_targets[@]}" | sort -u | paste -sd, -)"
+	fi
+	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
+	{
+		echo "changed=$effective"
+		echo "packages=$packages_csv"
+	} >> "$GITHUB_OUTPUT"
+}
 
 sync_one() {
   local item="$1" v="" p src mk old_ver="" old_rel="" is_luci=0 new_rel
@@ -94,10 +111,15 @@ sync_one() {
     set_var "$mk" PKG_VERSION "$TODAY"
     set_var "$mk" PKG_RELEASE "$new_rel"
     echo "$p: updated, version -> ${TODAY}-r${new_rel}"
+    changed_targets+=("$p")
   else
     if [[ -n "$v" ]]; then set_var "$mk" PKG_VERSION "$v"; fi
     if [[ "$is_luci" == 1 ]]; then ensure_fields "$mk" 0 "$p" || true; fi
     echo "$p: synced${v:+, version pinned to $v}"
+    git add -A -- "$p"
+    if ! git diff --cached --quiet -- "$p"; then
+      changed_targets+=("$p")
+    fi
   fi
 }
 
@@ -108,13 +130,17 @@ commit_and_push() {
   git add -A -- "${targets[@]}"
   if git diff --cached --quiet; then
     echo "nothing to commit"
+    write_sync_outputs false
     return 0
   fi
   git commit -q -m "chore: 同步 ${label} (${sha})"
 
   branch="$(git rev-parse --abbrev-ref HEAD)"
   for i in 1 2 3; do
-    if git push; then return 0; fi
+    if git push; then
+      write_sync_outputs true
+      return 0
+    fi
     echo "::warning::push failed (attempt $i/3), rebasing onto origin/$branch and retrying"
     git pull --rebase --quiet origin "$branch" || { git rebase --abort 2>/dev/null || true; }
     sleep $((i * 3))

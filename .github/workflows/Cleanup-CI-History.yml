@@ -1,0 +1,40 @@
+name: 每日清理 CI 缓存与运行记录
+
+on:
+  schedule:
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅列出要删除的内容，不实际删除
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cleanup-ci-history
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  cleanup:
+    name: 清理 CI 缓存与运行记录
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CACHE_RETENTION_DAYS: '3'
+      CACHE_KEEP_PER_GROUP: '2'
+      RUN_RETENTION_DAYS: '14'
+      RUN_KEEP_PER_WORKFLOW: '10'
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: 检出软件包仓库
+        uses: actions/checkout@v6
+
+      - name: 删除旧缓存与运行记录
+        run: .github/scripts/cleanup-actions-storage.sh
