@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# 把一次构建的产物合并进固定的 Release：
-#   - 只替换这次重新编译的包，其余包沿用 Release 里已有的 apk；
-#   - 对“全部 apk”重新生成（可选签名的）packages.adb 索引；
-#   - 先传 apk，再传清单，最后才更新索引，下载方任何时刻看到的都是一致的；
-#   - 最后清理不再需要的旧版本 apk。
-#
-# 环境变量：
-#   GH_TOKEN GITHUB_REPOSITORY   gh 所需（必填）
-#   RELEASE_TAG RELEASE_TITLE    Release 标签与标题（必填）
-#   SOURCE_SHA                   本次构建的提交（必填），用来计算各目录的 tree 哈希
-#   APK_BIN                      SDK 里的 apk 工具（必填）
-#   ARTIFACT_DIR                 build 产物目录；不存在则表示只做清理（可选）
-#   APK_PRIVATE_KEY              签名私钥（可选）；未设置则生成未签名索引
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,8 +27,6 @@ umask 022
 
 FIXED_FILES=(APK-MANIFEST.tsv PACKAGE-STATE.tsv SHA256SUMS packages.adb public-key.pem)
 
-# ------------------------------------------------ 1. 读取 Release 当前状态
-# 区分“Release 不存在”(404) 和“读取出错”：后者必须中止，否则会把旧包误清理掉。
 release_exists=false
 if err="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" 2>&1 > /dev/null)"; then
 	release_exists=true
@@ -63,7 +48,6 @@ if [[ $release_exists == true ]]; then
 	fi
 fi
 
-# ------------------------------------------------ 2. 合并清单与状态
 ci_discover_packages > "$work/present.txt"
 
 : > "$work/new/APK-MANIFEST.tsv"
@@ -73,7 +57,6 @@ if [[ -n $ARTIFACT_DIR && -f $ARTIFACT_DIR/APK-MANIFEST.tsv ]]; then
 fi
 cut -f1 "$work/new/APK-MANIFEST.tsv" | LC_ALL=C sort -u > "$work/rebuilt.txt"
 
-# 新清单里每个文件都必须真实存在且校验和一致。
 while IFS=$'\t' read -r dir file name version sum; do
 	[[ -n $dir ]] || continue
 	[[ -f "$work/new/$file" ]] || ci_die "产物里缺少 $file"
@@ -98,7 +81,6 @@ while IFS= read -r dir; do
 done < "$work/rebuilt.txt"
 merge_rows "$work/old/PACKAGE-STATE.tsv" "$work/new/PACKAGE-STATE.tsv" > "$work/state.tsv"
 
-# ------------------------------------------------ 3. 取回沿用的旧 apk 并校验
 : > "$work/drop.txt"
 while IFS=$'\t' read -r dir file name version sum; do
 	[[ -n $dir ]] || continue
@@ -123,7 +105,6 @@ if [[ -s $work/drop.txt ]]; then
 	done
 fi
 
-# 索引只包含清单里仍然有效的 apk。
 cut -f2 "$work/manifest.tsv" | LC_ALL=C sort -u > "$work/valid-files.txt"
 for f in "$work"/index/*.apk; do
 	[[ -e $f ]] || continue
@@ -132,7 +113,6 @@ for f in "$work"/index/*.apk; do
 	fi
 done
 
-# ------------------------------------------------ 4. 生成索引
 have_index=false
 if compgen -G "$work/index/*.apk" > /dev/null; then
 	(
@@ -162,7 +142,6 @@ fi
 cp "$work/manifest.tsv" "$work/index/APK-MANIFEST.tsv"
 cp "$work/state.tsv" "$work/index/PACKAGE-STATE.tsv"
 
-# ------------------------------------------------ 5. 发布说明
 notes="$work/release_notes.md"
 {
 	echo "自动构建：仅重新编译有变化的软件包，其余沿用上一次的构建结果。"
@@ -177,7 +156,6 @@ notes="$work/release_notes.md"
 	awk -F'\t' '$3 !~ /^luci-i18n-/ { printf "| %s | %s |\n", $3, $4 }' "$work/manifest.tsv" | LC_ALL=C sort -u
 } > "$notes"
 
-# ------------------------------------------------ 6. 上传（apk → 清单 → 索引）
 if [[ $release_exists == false ]]; then
 	gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
 		--target "$SOURCE_SHA" --title "$RELEASE_TITLE" --notes-file "$notes"
@@ -209,7 +187,6 @@ fi
 
 gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes-file "$notes"
 
-# ------------------------------------------------ 7. 清理不再需要的资产
 {
 	cut -f2 "$work/manifest.tsv"
 	for f in "${FIXED_FILES[@]}"; do

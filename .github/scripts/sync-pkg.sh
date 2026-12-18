@@ -88,7 +88,6 @@ sync_one() {
 
   [[ -f "$mk" ]] || die "$mk not found"
 
-  # 先统一权限，再和仓库内容比较，避免上游权限差异被当成每次都有更新
   bash "$SCRIPT_DIR/fix-package-permissions.sh" "$p"
 
   if grep -q 'luci\.mk' "$mk"; then is_luci=1; fi

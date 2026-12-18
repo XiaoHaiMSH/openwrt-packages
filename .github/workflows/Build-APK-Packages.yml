@@ -1,9 +1,5 @@
 name: 编译并发布 APK 软件包
 
-# 增量构建：只重新编译“目录内容相对上次发布有变化”的软件包。
-# 判断依据是 Release 里的 PACKAGE-STATE.tsv，而不是 push 事件，
-# 所以同步工作流（用 GITHUB_TOKEN 提交、不会触发 push）产生的更新也会被每日定时任务捡到。
-
 on:
   schedule:
     - cron: '0 21 * * *'
@@ -30,8 +26,6 @@ on:
 permissions:
   contents: read
 
-# 排队而不是取消正在运行的构建。即使排队中的运行被新的运行替换，
-# 也不会丢失任何更新：每次运行都会重新对比 Release 里的状态。
 concurrency:
   group: publish-apk-packages
   cancel-in-progress: false
@@ -60,7 +54,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REQUESTED_PACKAGES: ${{ inputs.packages }}
           REBUILD_ALL: ${{ inputs.rebuild_all }}
-          # 每周日（UTC）定时任务全量重编一次，吸收 SDK 与依赖库的更新。
           FULL_REBUILD_WEEKDAY: '7'
           PLATFORMS: >-
             [
@@ -76,7 +69,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    # 发布 job 需要写 Release，调用方这里需要授予写权限，编译 job 内部再降为只读。
     permissions:
       contents: write
     uses: ./.github/workflows/Build-Platform.yml

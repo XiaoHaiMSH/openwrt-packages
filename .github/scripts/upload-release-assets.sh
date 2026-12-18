@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 上传文件到 Release，并用 digest（取不到则用大小）校验，失败自动重试。
-# 用法: upload-release-assets.sh <tag> <file>...
-# 同名且内容相同的资产直接跳过；内容不同则覆盖。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,7 +14,6 @@ tag="$1"
 shift
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-4}"
 
-# 返回仍需上传的文件（不存在或与本地不一致）。
 pending_files() {
 	local assets file name size sum remote_size remote_digest
 	assets="$(ci_release_assets "$tag")"

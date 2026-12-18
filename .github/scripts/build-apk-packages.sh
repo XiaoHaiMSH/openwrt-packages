@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# 在 ImmortalWrt SDK 里编译指定的软件包，并把 apk 收集到输出目录。
-#
-# 环境变量：
-#   SDK_ROOT     SDK 根目录（必填）
-#   OUTPUT_DIR   输出目录（必填）：*.apk、APK-MANIFEST.tsv、SHA256SUMS、FAILED.tsv
-#   PACKAGES     要编译的包目录，逗号/空格分隔（必填）
-#   TARGET / SUBTARGET   例如 qualcommax / ipq60xx（必填）
-#
-# 单个包失败不会中断其他包：失败项写入 FAILED.tsv，脚本最后以退出码 3 结束。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,22 +37,16 @@ mark_failed() {
 	printf '::error::%s: %s\n' "$1" "$2" >&2
 }
 
-# 某个目录应当产出的全部包名（含 i18n）。
 expected_names() {
 	ci_package_names "$1"
 	ci_i18n_names "$1"
 }
 
-# ---------------------------------------------------------------- feeds
 echo "::group::更新并安装 feeds"
 "$SDK_ROOT/scripts/feeds" update -a
 "$SDK_ROOT/scripts/feeds" install -a
 echo "::endgroup::"
 
-# ----------------------------------------------------- 放进 package/ 目录
-# 全部本仓库的包都放进去（本仓库的包之间有依赖，例如 luci-app-dockerman → docker），
-# 再删掉 package/feeds 里同名的软链接，让本仓库的版本覆盖官方版本。
-# 不改动 feeds/ 本身，保持它是干净的。
 echo "::group::安装本仓库软件包到 package/"
 for dir in "${all_dirs[@]}"; do
 	rm -rf "${SDK_ROOT:?}/package/$dir"
@@ -78,7 +63,6 @@ for dir in "${all_dirs[@]}"; do
 done
 echo "::endgroup::"
 
-# ---------------------------------------------------------------- .config
 echo "::group::生成 .config"
 BUILD_ZH_HANS=false
 for dir in "${selected[@]}"; do
@@ -104,7 +88,6 @@ done
 } > "$SDK_ROOT/.config"
 make -C "$SDK_ROOT" defconfig
 
-# defconfig 会悄悄丢掉依赖不满足 / 不存在的包，这里提前发现并报错。
 for dir in "${selected[@]}"; do
 	while IFS= read -r name; do
 		[[ -n $name ]] || continue
@@ -114,12 +97,10 @@ for dir in "${selected[@]}"; do
 done
 echo "::endgroup::"
 
-# ---------------------------------------------------------------- 编译
 for dir in "${selected[@]}"; do
 	[[ -z ${failed[$dir]:-} ]] || continue
 	echo "::group::编译 $dir"
 
-	# 清掉旧的源码缓存，避免 PKG_HASH:=skip 的包用到过期源码。
 	while IFS= read -r prefix; do
 		[[ -n $prefix ]] || continue
 		find -H "$SDK_ROOT/dl" -maxdepth 1 -type f \( -name "$prefix-*" -o -name "$prefix.*" \) -print -delete 2> /dev/null || true
@@ -138,7 +119,6 @@ for dir in "${selected[@]}"; do
 	echo "::endgroup::"
 done
 
-# ---------------------------------------------------------------- 收集
 echo "::group::收集 apk"
 index_file="$(mktemp)"
 trap 'rm -f -- "$index_file"' EXIT

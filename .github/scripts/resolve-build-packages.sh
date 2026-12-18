@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# 判断每个平台需要重新编译哪些软件包，输出 GitHub Actions 矩阵。
-#
-# 判断依据：Release 里的 PACKAGE-STATE.tsv（目录 → 上次成功发布时的 git tree 哈希）。
-# 目录内容和上次不同、或 Release 里没有它的 apk，就需要重编。
-#
-# 环境变量：
-#   PLATFORMS            平台定义 JSON 数组（必填）
-#   GITHUB_REPOSITORY    owner/repo（必填）
-#   REQUESTED_PACKAGES   手动指定要编译的包目录（逗号/空格/换行分隔），非空则只编译这些
-#   REBUILD_ALL          true 则全部重编
-#   EVENT_NAME           触发事件；schedule 且当天是 FULL_REBUILD_WEEKDAY 时全部重编
-#   FULL_REBUILD_WEEKDAY 每周全量重编的星期（1=周一 … 7=周日，UTC），默认 7
-#   SOURCE_REF           用来取 tree 哈希的提交，默认 HEAD
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,7 +48,6 @@ while IFS=$'\t' read -r platform release_tag; do
 	state_dir="$tmp/$platform"
 	mkdir -p "$state_dir"
 
-	# 读不到状态（首次运行、Release 不存在）就当作全部需要编译，方向是安全的。
 	gh release download "$release_tag" --repo "$GITHUB_REPOSITORY" \
 		--pattern PACKAGE-STATE.tsv --pattern APK-MANIFEST.tsv \
 		--dir "$state_dir" --clobber > /dev/null 2>&1 || true

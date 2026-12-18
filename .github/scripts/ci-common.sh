@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 公共函数，由其他脚本 source 引用，不要直接执行。
 
 CI_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CI_REPO_ROOT="${CI_REPO_ROOT:-${REPO_ROOT:-$(cd -- "$CI_SCRIPT_DIR/../.." && pwd)}}"
@@ -11,7 +10,6 @@ ci_die() {
 	exit 1
 }
 
-# 把逗号 / 空格 / 换行分隔的列表（stdin）拆成一行一个。
 ci_split_list() {
 	tr ', \t\r' '\n\n\n\n' | awk 'NF'
 }
@@ -21,7 +19,6 @@ ci_join() {
 	printf '%s' "$*"
 }
 
-# 仓库根目录下所有带 Makefile 的一级目录，即“软件包目录”。
 ci_discover_packages() {
 	find "$CI_REPO_ROOT" -mindepth 2 -maxdepth 2 -type f -name Makefile \
 		-printf '%h\n' |
@@ -30,7 +27,6 @@ ci_discover_packages() {
 		LC_ALL=C sort -u
 }
 
-# 读取 Makefile 里第一处 VAR:=value（不展开变量）。
 ci_makefile_var() {
 	awk -v var="$2" '
 		$0 ~ "^" var "[[:space:]]*:?=" {
@@ -42,11 +38,7 @@ ci_makefile_var() {
 		}' "$CI_REPO_ROOT/$1/Makefile"
 }
 
-# 一个目录最终会产出哪些 apk 包名（不含 i18n）。
-# 优先级：目录内 APK-PACKAGES 清单 > luci.mk（PKG_NAME 或目录名）
-#       > Makefile 里的 define Package/<name> > PKG_NAME > 目录名。
-# 注意：docker-compose 目录的 PKG_NAME 是 compose，但产出的包叫 docker-compose，
-# 所以必须看 define Package，不能只看 PKG_NAME。
+# 包名优先级：APK-PACKAGES > luci.mk > define Package > PKG_NAME > 目录名
 ci_package_names() {
 	local dir=$1
 	local makefile="$CI_REPO_ROOT/$dir/Makefile"
@@ -74,7 +66,6 @@ ci_package_names() {
 	printf '%s\n' "${pkg:-$dir}"
 }
 
-# luci-app-* 且带中文翻译（po/zh_Hans 或 po/zh-cn）时，额外产出 luci-i18n-*-zh-cn。
 ci_i18n_names() {
 	local dir=$1 name
 	if [[ ! -d "$CI_REPO_ROOT/$dir/po/zh_Hans" && ! -d "$CI_REPO_ROOT/$dir/po/zh-cn" ]]; then
@@ -87,12 +78,10 @@ ci_i18n_names() {
 	done < <(ci_package_names "$dir")
 }
 
-# 目录 + 提交 → git tree 哈希；目录内容不变则哈希不变，用来判断“有没有变化”。
 ci_tree_hash() {
 	git -C "$CI_REPO_ROOT" rev-parse --verify --quiet "$2:$1"
 }
 
-# 列出 Release 资产：id<TAB>name<TAB>size<TAB>digest
 ci_release_assets() {
 	gh api --paginate "repos/$GITHUB_REPOSITORY/releases/tags/$1" \
 		--jq '.assets[] | [.id, .name, .size, (.digest // "")] | @tsv'

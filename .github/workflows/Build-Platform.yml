@@ -1,9 +1,5 @@
 name: 编译并发布单个平台
 
-# 单个平台的“编译 → 发布”流程，由 Build-APK-Packages.yml 按平台调用。
-# 编译与发布拆成两个 job：编译 job 会运行第三方软件包的构建脚本，只给只读权限、
-# 也拿不到签名私钥；只有发布 job 才有写权限和私钥，且只运行本仓库自己的脚本。
-
 on:
   workflow_call:
     inputs:
@@ -194,7 +190,6 @@ jobs:
           export APK_BIN="$SDK_ROOT/staging_dir/host/bin/apk"
           .github/scripts/publish-apk-release.sh
 
-      # 部分包失败时仍然发布成功的那些，但整个 workflow 要标红提醒。
       - name: 有软件包编译失败时标红
         if: needs.build.outputs.failed == 'true'
         run: |
