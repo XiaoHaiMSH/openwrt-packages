@@ -92,13 +92,16 @@ jobs:
             libelf-dev libncurses-dev libssl-dev python3 python3-setuptools \
             rsync swig time unzip wget xsltproc zip zlib1g-dev zstd
 
-      - name: 验证软件包文件权限
+      - name: 修正软件包文件权限
         env:
           PACKAGES: ${{ needs.resolve.outputs.packages }}
         run: |
           IFS=',' read -ra selected_packages <<< "$PACKAGES"
           .github/scripts/fix-package-permissions.sh "${selected_packages[@]}"
-          git diff --exit-code
+          if ! git diff --quiet; then
+            echo "::warning::检测到软件包文件权限已被自动修正，建议提交权限变更："
+            git diff --name-only
+          fi
 
       - name: 确定 ImmortalWrt SDK
         id: sdk

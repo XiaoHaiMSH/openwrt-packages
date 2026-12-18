@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 UPSTREAM="${UPSTREAM:?UPSTREAM is required}"
 PACKAGES="${PACKAGES:?PACKAGES is required}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -166,6 +168,16 @@ set -f; items=($PACKAGES); set +f
 for item in "${items[@]}"; do
   sync_one "$item"
 done
+
+bash "$SCRIPT_DIR/fix-package-permissions.sh" "${targets[@]}"
+while IFS= read -r changed_path; do
+  [[ -n "$changed_path" ]] || continue
+  p="${changed_path%%/*}"
+  [[ -d "$p" ]] || continue
+  if [[ " ${changed_targets[*]} " != *" $p "* ]]; then
+    changed_targets+=("$p")
+  fi
+done < <(git diff --name-only -- "${targets[@]}")
 
 if [[ "$DRY_RUN" == 1 ]]; then
   git add -A -- "${targets[@]}"
