@@ -1,0 +1,174 @@
+name: Sync Packages
+
+on:
+  schedule:
+    - cron: '5 20 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream:
+        description: 选择要同步的上游
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - adguardhome
+          - docker
+          - homeproxy
+          - lucky
+          - mosdns
+          - openlist2
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: package-sync
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  sync:
+    name: 同步上游软件包
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: 同步 AdGuard Home
+        id: sync_adguardhome
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'adguardhome' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/stevenjoezhang/luci-app-adguardhome
+          PACKAGES: |
+            luci-app-adguardhome=.@date
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 同步 Docker 相关
+        id: sync_docker
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'docker' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/XiaoHaiSly/luci-app-dockerman
+          PACKAGES: |
+            luci-app-dockerman
+            docker-compose
+            docker
+            dockerd
+            containerd
+            runc
+            tini
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 同步 HomeProxy
+        id: sync_homeproxy
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'homeproxy' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/XiaoHaiSly/luci-app-homeproxy
+          PACKAGES: |
+            luci-app-homeproxy
+            hiddify-core
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 同步 Lucky
+        id: sync_lucky
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'lucky' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/gdy666/luci-app-lucky
+          PACKAGES: |
+            luci-app-lucky@date
+            lucky
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 同步 MosDNS
+        id: sync_mosdns
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'mosdns' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/sbwml/luci-app-mosdns v5
+          PACKAGES: |
+            luci-app-mosdns@date
+            mosdns
+            geo2txt
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 同步 OpenList2
+        id: sync_openlist2
+        if: ${{ github.event_name == 'schedule' || inputs.upstream == 'all' || inputs.upstream == 'openlist2' }}
+        continue-on-error: true
+        env:
+          UPSTREAM: https://github.com/sbwml/luci-app-openlist2
+          PACKAGES: |
+            luci-app-openlist2@date
+            openlist2
+        run: bash .github/scripts/sync-pkg.sh
+
+      - name: 汇总变更并触发编译
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADGUARDHOME_PACKAGES: ${{ steps.sync_adguardhome.outputs.packages }}
+          DOCKER_PACKAGES: ${{ steps.sync_docker.outputs.packages }}
+          HOMEPROXY_PACKAGES: ${{ steps.sync_homeproxy.outputs.packages }}
+          LUCKY_PACKAGES: ${{ steps.sync_lucky.outputs.packages }}
+          MOSDNS_PACKAGES: ${{ steps.sync_mosdns.outputs.packages }}
+          OPENLIST2_PACKAGES: ${{ steps.sync_openlist2.outputs.packages }}
+          ADGUARDHOME_OUTCOME: ${{ steps.sync_adguardhome.outcome }}
+          DOCKER_OUTCOME: ${{ steps.sync_docker.outcome }}
+          HOMEPROXY_OUTCOME: ${{ steps.sync_homeproxy.outcome }}
+          LUCKY_OUTCOME: ${{ steps.sync_lucky.outcome }}
+          MOSDNS_OUTCOME: ${{ steps.sync_mosdns.outcome }}
+          OPENLIST2_OUTCOME: ${{ steps.sync_openlist2.outcome }}
+        run: |
+          set -euo pipefail
+
+          failed_csv=''
+          for stage in adguardhome docker homeproxy lucky mosdns openlist2; do
+            variable="${stage^^}_OUTCOME"
+            if [[ "${!variable:-}" == failure ]]; then
+              failed_csv="${failed_csv:+$failed_csv,}$stage"
+            fi
+          done
+
+          packages_csv=''
+          for stage in adguardhome docker homeproxy lucky mosdns openlist2; do
+            variable="${stage^^}_PACKAGES"
+            value="${!variable:-}"
+            [[ -n "$value" ]] || continue
+            packages_csv="${packages_csv:+$packages_csv,}$value"
+          done
+          if [[ -n "$packages_csv" ]]; then
+            packages_csv="$(printf '%s\n' "$packages_csv" | tr ',' '\n' | sed '/^[[:space:]]*$/d' | sort -u | paste -sd, -)"
+          fi
+
+          if [[ -n "$packages_csv" ]]; then
+            gh workflow run build-packages-apk.yml \
+              --repo "$GITHUB_REPOSITORY" \
+              --ref "${{ github.ref_name }}" \
+              -f "packages=$packages_csv"
+            build_result="已触发编译：$packages_csv"
+          else
+            build_result='本次没有软件包变更，不触发编译。'
+          fi
+          echo "$build_result"
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              printf '### 同步结果\n\n'
+              printf -- '- 变更软件包：%s\n' "${packages_csv:-无}"
+              printf -- '- 编译：%s\n' "$build_result"
+              printf -- '- 失败阶段：%s\n' "${failed_csv:-无}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [[ -n "$failed_csv" ]]; then
+            printf '以下同步阶段失败：%s\n' "$failed_csv" >&2
+            exit 1
+          fi
