@@ -88,6 +88,9 @@ sync_one() {
 
   [[ -f "$mk" ]] || die "$mk not found"
 
+  # 先统一权限，再和仓库内容比较，避免上游权限差异被当成每次都有更新
+  bash "$SCRIPT_DIR/fix-package-permissions.sh" "$p"
+
   if grep -q 'luci\.mk' "$mk"; then is_luci=1; fi
   targets+=("$p")
 
@@ -168,16 +171,6 @@ set -f; items=($PACKAGES); set +f
 for item in "${items[@]}"; do
   sync_one "$item"
 done
-
-bash "$SCRIPT_DIR/fix-package-permissions.sh" "${targets[@]}"
-while IFS= read -r changed_path; do
-  [[ -n "$changed_path" ]] || continue
-  p="${changed_path%%/*}"
-  [[ -d "$p" ]] || continue
-  if [[ " ${changed_targets[*]} " != *" $p "* ]]; then
-    changed_targets+=("$p")
-  fi
-done < <(git diff --name-only -- "${targets[@]}")
 
 if [[ "$DRY_RUN" == 1 ]]; then
   git add -A -- "${targets[@]}"
