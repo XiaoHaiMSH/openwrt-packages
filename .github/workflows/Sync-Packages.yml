@@ -1,4 +1,4 @@
-name: Sync Packages
+name: 每日同步上游软件包
 
 on:
   schedule:
