@@ -23,6 +23,66 @@ GET /containers/{id}/json: the NetworkSettings no longer returns the deprecated
 
 */
 
+/* Reduce a GET /containers/{id}/stats?one-shot=true answer to what the list needs.
+A one-shot answer carries no usable "previous" sample, so CPU and network rates
+are computed against the sample taken at the previous poll. */
+function sampleStats(raw) {
+	const cpu = raw?.cpu_stats || {};
+	const t = Date.parse(String(raw?.read || '').replace(/(\.\d{3})\d*Z$/, '$1Z'));
+	let rx = 0, tx = 0, hasNet = false;
+	for (const nic of Object.values(raw?.networks || {})) {
+		rx += nic?.rx_bytes || 0;
+		tx += nic?.tx_bytes || 0;
+		hasNet = true;
+	}
+
+	const mem = raw?.memory_stats || {};
+	let memUsed = null;
+	if (mem.usage != null) {
+		/* docker CLI: cgroup v2 reports inactive_file, cgroup v1 total_inactive_file */
+		const cache = mem.stats?.inactive_file ?? mem.stats?.total_inactive_file ?? 0;
+		memUsed = Math.max(0, mem.usage - cache);
+	}
+
+	return {
+		t: isNaN(t) ? Date.now() : t,
+		cpuTotal: cpu.cpu_usage?.total_usage,
+		cpuSystem: cpu.system_cpu_usage,
+		cpus: cpu.online_cpus || cpu.cpu_usage?.percpu_usage?.length || 1,
+		rx: hasNet ? rx : null,
+		tx: hasNet ? tx : null,
+		memUsed: memUsed,
+		memLimit: mem.limit || 0,
+	};
+}
+
+/* combine two samples of one container into display values; null where not computable */
+function deriveStats(cur, prev) {
+	const out = { cpu: null, memUsed: cur.memUsed, memPct: null, rxRate: null, txRate: null };
+
+	if (cur.memUsed != null && cur.memLimit > 0)
+		out.memPct = cur.memUsed / cur.memLimit * 100;
+
+	if (prev && cur.t > prev.t) {
+		const dt = (cur.t - prev.t) / 1000;
+
+		if (typeof cur.cpuTotal === 'number' && typeof prev.cpuTotal === 'number' && cur.cpuTotal >= prev.cpuTotal) {
+			const cpuDelta = cur.cpuTotal - prev.cpuTotal;
+			if (typeof cur.cpuSystem === 'number' && typeof prev.cpuSystem === 'number' && cur.cpuSystem > prev.cpuSystem)
+				out.cpu = cpuDelta / (cur.cpuSystem - prev.cpuSystem) * cur.cpus * 100;
+			else
+				out.cpu = cpuDelta / (dt * 1e9) * 100; // no host counter: share of one core
+		}
+
+		if (cur.rx != null && prev.rx != null && cur.rx >= prev.rx && cur.tx >= prev.tx) {
+			out.rxRate = (cur.rx - prev.rx) / dt;
+			out.txRate = (cur.tx - prev.tx) / dt;
+		}
+	}
+
+	return out;
+}
+
 return dm2.dv.extend({
 	load() {
 		return Promise.all([
@@ -90,7 +150,10 @@ return dm2.dv.extend({
 					];
 				}
 				
-				return m.render();
+				return m.render().then(node => {
+					view.updateStats();
+					return node;
+				});
 			}).catch((err) => { console.warn(err) }).finally(() => { pollPending = null });
 			return pollPending;
 		};
@@ -161,6 +224,7 @@ return dm2.dv.extend({
 
 		o = conSec.option(form.DummyValue, 'cid', _('Container'));
 		o = conSec.option(form.DummyValue, 'State', _('State'));
+		o = conSec.option(form.DummyValue, 'Stats', _('Resources'));
 		o = conSec.option(form.DummyValue, 'Networks', _('Networks'));
 		o.rawhtml = true;
 		o = conSec.option(form.DummyValue, 'Ports', _('Ports'));
@@ -173,9 +237,15 @@ return dm2.dv.extend({
 			poll.add(L.bind(() => { refresh(); }, this), 10);
 
 		this.insertOutputFrame(conSec, m);
-		return m.render().then(node => offline
-			? view.lockOfflinePage(node, containers?.body?.message)
-			: node);
+		return m.render().then(node => {
+			if (offline)
+				return view.lockOfflinePage(node, containers?.body?.message);
+
+			/* CPU and network rates need two samples: take them 2 s apart, the poll continues from there */
+			setTimeout(() => view.updateStats(), 0);
+			setTimeout(() => view.updateStats(), 2000);
+			return node;
+		});
 
 	},
 
@@ -369,8 +439,94 @@ return dm2.dv.extend({
 	handleSaveApply: null,
 	handleReset: null,
 
+	/* the text lines of the "Resources" cell of one container */
+	buildStatsLines(id) {
+		const st = this._stats?.get(id)?.shown;
+		const dash = '-';
+		if (!st)
+			return [`CPU: ${dash}`, `MEM: ${dash}`, `NET: ${dash}`];
+
+		const cpu = st.cpu != null ? `${st.cpu.toFixed(1)}%` : dash;
+		const mem = st.memUsed != null
+			? '%1024.1mB'.format(st.memUsed) + (st.memPct != null ? ` (${st.memPct.toFixed(1)}%)` : '')
+			: dash;
+		const net = st.rxRate != null
+			? `↓ ${'%1024.1mB/s'.format(st.rxRate)}  ↑ ${'%1024.1mB/s'.format(st.txRate)}`
+			: dash;
+
+		return [`CPU: ${cpu}`, `MEM: ${mem}`, `NET: ${net}`];
+	},
+
+	/* a running container gets a cell that updateStats() fills in place, others stay empty */
+	buildStatsCell(cont) {
+		if (cont?.State !== 'running')
+			return '';
+
+		const cell = E('div', {
+			'style': 'font-size: 0.85em; line-height: 1.5; white-space: nowrap;'
+		}, this.buildStatsLines(cont.Id).map(line => E('div', {}, line)));
+
+		this._statsCells.set(cont.Id, cell);
+		return cell;
+	},
+
+	paintStats(id) {
+		const cell = this._statsCells?.get(id);
+		if (!cell)
+			return;
+		while (cell.firstChild)
+			cell.removeChild(cell.firstChild);
+		for (const line of this.buildStatsLines(id))
+			cell.appendChild(E('div', {}, line));
+	},
+
+	/* sample every running container (a few at a time) and update the cells in place */
+	updateStats() {
+		if (this._statsBusy)
+			return Promise.resolve();
+
+		const running = (this._containerList || []).filter(c => c?.State === 'running').map(c => c.Id);
+
+		for (const id of [...this._stats.keys()])
+			if (!running.includes(id))
+				this._stats.delete(id);
+
+		if (!running.length)
+			return Promise.resolve();
+
+		this._statsBusy = true;
+		const queue = running.slice();
+
+		const worker = async () => {
+			while (queue.length) {
+				const id = queue.shift();
+				try {
+					const res = await dm2.container_stats({ id: id, query: { 'stream': false, 'one-shot': true } });
+					if (res?.code === 200 && res.body && typeof res.body === 'object') {
+						const sample = sampleStats(res.body);
+						const prev = this._stats.get(id)?.sample;
+						this._stats.set(id, { sample: sample, shown: deriveStats(sample, prev) });
+					}
+				} catch (e) {
+					/* the container may have stopped meanwhile: keep the last values */
+				}
+				this.paintStats(id);
+			}
+		};
+
+		const workers = [];
+		for (let n = 0; n < Math.min(4, running.length); n++)
+			workers.push(worker());
+
+		return Promise.all(workers).finally(() => { this._statsBusy = false; });
+	},
+
 	getContainersTable(containers, image_list, network_list) {
 		const data = [];
+
+		this._containerList = Array.isArray(containers) ? containers : [];
+		this._stats = this._stats || new Map();
+		this._statsCells = new Map();
 
 		for (const cont of Array.isArray(containers) ? containers : []) {
 
@@ -400,6 +556,7 @@ return dm2.dv.extend({
 				Networks: this.parseNetworkLinksForContainer(network_list, cont?.NetworkSettings?.Networks || {}, true),
 				Command: cont.Command ? E('div', { 'style': 'word-break: break-all;' }, String(cont.Command)) : '',
 				Created: this.buildTimeString(cont?.Created) || '',
+				Stats: this.buildStatsCell(cont),
 				Ports: this.buildPortLinks(cont.Ports),
 			});
 		}
