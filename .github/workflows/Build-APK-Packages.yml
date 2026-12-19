@@ -1,0 +1,90 @@
+name: 编译并发布 APK 软件包
+run-name: 编译 APK ${{ inputs.packages || (inputs.rebuild_all && '全部软件包' || '自动检测') }} @ ${{ github.sha }}
+
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '.github/**'
+      - 'README.md'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 只编译这些软件包目录（逗号或空格分隔）；留空则自动检测变化
+        required: false
+        default: ''
+        type: string
+      rebuild_all:
+        description: 重新编译全部软件包
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-apk-packages
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  resolve:
+    name: 检测需要编译的软件包
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      has_work: ${{ steps.resolve.outputs.has_work }}
+    steps:
+      - name: 检出待编译提交
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 确定需要编译的软件包
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_PACKAGES: ${{ inputs.packages }}
+          REBUILD_ALL: ${{ inputs.rebuild_all }}
+          FULL_REBUILD_WEEKDAY: '7'
+          PLATFORMS: >-
+            [
+            {"platform":"arm64","platform_name":"ARM64","architecture":"aarch64","release_tag":"snapshots-arm64","sdk_base":"snapshots","sdk_path":"qualcommax/ipq60xx","sdk_prefix":"openwrt-sdk-qualcommax-ipq60xx_","target":"qualcommax","subtarget":"ipq60xx"},
+            {"platform":"amd64","platform_name":"AMD64","architecture":"x86_64","release_tag":"snapshots-x86_64","sdk_base":"snapshots","sdk_path":"x86/64","sdk_prefix":"openwrt-sdk-x86-64_","target":"x86","subtarget":"64"}
+            ]
+        run: .github/scripts/resolve-build-packages.sh
+
+  platform:
+    name: ${{ matrix.platform_name }}
+    needs: resolve
+    if: needs.resolve.outputs.has_work == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/Build-Platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      platform_name: ${{ matrix.platform_name }}
+      architecture: ${{ matrix.architecture }}
+      release_tag: ${{ matrix.release_tag }}
+      sdk_base: ${{ matrix.sdk_base }}
+      sdk_path: ${{ matrix.sdk_path }}
+      sdk_prefix: ${{ matrix.sdk_prefix }}
+      target: ${{ matrix.target }}
+      subtarget: ${{ matrix.subtarget }}
+      packages: ${{ matrix.packages }}
+      removed: ${{ matrix.removed }}
+      packages_hash: ${{ matrix.packages_hash }}
+    secrets:
+      APK_PRIVATE_KEY: ${{ secrets.APK_PRIVATE_KEY }}

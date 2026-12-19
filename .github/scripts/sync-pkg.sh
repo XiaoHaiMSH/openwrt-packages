@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 UPSTREAM="${UPSTREAM:?UPSTREAM is required}"
 PACKAGES="${PACKAGES:?PACKAGES is required}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -42,6 +44,23 @@ ensure_fields() {
 }
 
 targets=()
+changed_targets=()
+
+write_sync_outputs() {
+	local changed="$1"
+	local effective=false
+	local packages_csv=''
+
+	if [[ "$changed" == true ]] && (( ${#changed_targets[@]} > 0 )); then
+		effective=true
+		packages_csv="$(printf '%s\n' "${changed_targets[@]}" | sort -u | paste -sd, -)"
+	fi
+	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
+	{
+		echo "changed=$effective"
+		echo "packages=$packages_csv"
+	} >> "$GITHUB_OUTPUT"
+}
 
 sync_one() {
   local item="$1" v="" p src mk old_ver="" old_rel="" is_luci=0 new_rel
@@ -69,6 +88,8 @@ sync_one() {
 
   [[ -f "$mk" ]] || die "$mk not found"
 
+  bash "$SCRIPT_DIR/fix-package-permissions.sh" "$p"
+
   if grep -q 'luci\.mk' "$mk"; then is_luci=1; fi
   targets+=("$p")
 
@@ -94,10 +115,15 @@ sync_one() {
     set_var "$mk" PKG_VERSION "$TODAY"
     set_var "$mk" PKG_RELEASE "$new_rel"
     echo "$p: updated, version -> ${TODAY}-r${new_rel}"
+    changed_targets+=("$p")
   else
     if [[ -n "$v" ]]; then set_var "$mk" PKG_VERSION "$v"; fi
     if [[ "$is_luci" == 1 ]]; then ensure_fields "$mk" 0 "$p" || true; fi
     echo "$p: synced${v:+, version pinned to $v}"
+    git add -A -- "$p"
+    if ! git diff --cached --quiet -- "$p"; then
+      changed_targets+=("$p")
+    fi
   fi
 }
 
@@ -108,13 +134,17 @@ commit_and_push() {
   git add -A -- "${targets[@]}"
   if git diff --cached --quiet; then
     echo "nothing to commit"
+    write_sync_outputs false
     return 0
   fi
   git commit -q -m "chore: 同步 ${label} (${sha})"
 
   branch="$(git rev-parse --abbrev-ref HEAD)"
   for i in 1 2 3; do
-    if git push; then return 0; fi
+    if git push; then
+      write_sync_outputs true
+      return 0
+    fi
     echo "::warning::push failed (attempt $i/3), rebasing onto origin/$branch and retrying"
     git pull --rebase --quiet origin "$branch" || { git rebase --abort 2>/dev/null || true; }
     sleep $((i * 3))
@@ -130,7 +160,17 @@ read -r url ref extra <<<"$UPSTREAM"
 
 clone_args=(--quiet --depth=1)
 if [[ -n "$ref" ]]; then clone_args+=(--branch "$ref"); fi
-git -c advice.detachedHead=false clone "${clone_args[@]}" "$url" "$up" || die "clone failed: $url${ref:+ (ref: $ref)}"
+cloned=0
+for attempt in 1 2 3; do
+  rm -rf -- "$up"
+  if git -c advice.detachedHead=false clone "${clone_args[@]}" "$url" "$up"; then
+    cloned=1
+    break
+  fi
+  echo "::warning::clone failed (attempt $attempt/3): $url${ref:+ (ref: $ref)}"
+  (( attempt < 3 )) && sleep $((attempt * 2))
+done
+[[ "$cloned" == 1 ]] || die "clone failed: $url${ref:+ (ref: $ref)}"
 sha="$(git -C "$up" rev-parse --short=7 HEAD)"
 label="$(sed -E 's#^(https?://[^/]+/|git@[^:]+:)##; s#/+$##; s#\.git$##' <<<"$url")"
 

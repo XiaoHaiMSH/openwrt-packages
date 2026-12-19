@@ -1,0 +1,111 @@
+name: Setup OpenWrt SDK
+description: 定位、缓存、校验并解压 OpenWrt SDK，导出 SDK_ROOT 环境变量。
+
+inputs:
+  platform:
+    description: 平台标识，用于缓存 key
+    required: true
+  sdk_base:
+    description: snapshots 或 releases/<版本>
+    required: true
+  sdk_path:
+    description: 例如 qualcommax/ipq60xx
+    required: true
+  sdk_prefix:
+    description: SDK 压缩包文件名前缀
+    required: true
+  host_only:
+    description: 只解压 staging_dir/host（发布阶段只需要 apk 工具）；找不到 apk 时自动回退为完整解压
+    required: false
+    default: 'false'
+
+outputs:
+  sdk_root:
+    description: 解压后的 SDK 根目录
+    value: ${{ steps.extract.outputs.sdk_root }}
+
+runs:
+  using: composite
+  steps:
+    - name: Locate SDK
+      id: locate
+      shell: bash
+      env:
+        SDK_BASE_URL: https://downloads.openwrt.org/${{ inputs.sdk_base }}/targets/${{ inputs.sdk_path }}
+        SDK_ARCHIVE_PREFIX: ${{ inputs.sdk_prefix }}
+      run: |
+        set -euo pipefail
+        sums_file="$RUNNER_TEMP/openwrt-sha256sums"
+        curl -fsSL --retry 3 "$SDK_BASE_URL/sha256sums" -o "$sums_file"
+
+        archive=''
+        sha256=''
+        while read -r sum name; do
+          name="${name#\*}"
+          if [[ "$name" == "$SDK_ARCHIVE_PREFIX"*'.Linux-x86_64.tar.zst' ]]; then
+            archive="$name"
+            sha256="$sum"
+            break
+          fi
+        done < "$sums_file"
+
+        [[ -n "$archive" && -n "$sha256" ]] || { echo "::error::找不到前缀为 $SDK_ARCHIVE_PREFIX 的 SDK"; exit 1; }
+        echo "archive=$archive" >> "$GITHUB_OUTPUT"
+        echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+        echo "base_url=$SDK_BASE_URL" >> "$GITHUB_OUTPUT"
+
+    - name: Restore SDK archive cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/openwrt-sdk/${{ inputs.platform }}
+        key: openwrt-sdk-${{ inputs.platform }}-${{ steps.locate.outputs.sha256 }}
+
+    - name: Download and extract SDK
+      id: extract
+      shell: bash
+      env:
+        SDK_ARCHIVE: ${{ steps.locate.outputs.archive }}
+        SDK_SHA256: ${{ steps.locate.outputs.sha256 }}
+        SDK_BASE_URL: ${{ steps.locate.outputs.base_url }}
+        CACHE_DIR: ~/.cache/openwrt-sdk/${{ inputs.platform }}
+        HOST_ONLY: ${{ inputs.host_only }}
+      run: |
+        set -euo pipefail
+        cache_dir="${CACHE_DIR/#\~/$HOME}"
+        mkdir -p "$cache_dir"
+        archive="$cache_dir/$SDK_ARCHIVE"
+
+        if [[ -f "$archive" ]] && echo "$SDK_SHA256  $archive" | sha256sum -c - > /dev/null 2>&1; then
+          echo "使用缓存的 SDK: $SDK_ARCHIVE"
+        else
+          rm -f "$cache_dir"/*.tar.zst
+          curl -fL --retry 3 "$SDK_BASE_URL/$SDK_ARCHIVE" -o "$archive"
+          echo "$SDK_SHA256  $archive" | sha256sum -c -
+        fi
+
+        root="$RUNNER_TEMP/sdk-root"
+        rm -rf "$root"
+        mkdir -p "$root"
+
+        find_root() { find "$root" -mindepth 1 -maxdepth 1 -type d -name 'openwrt-sdk-*' -print -quit; }
+
+        sdk_root=''
+        if [[ "$HOST_ONLY" == true ]]; then
+          tar --zstd -xf "$archive" -C "$root" --wildcards '*/staging_dir/host/*' || true
+          sdk_root="$(find_root)"
+          if [[ -z "$sdk_root" || ! -x "$sdk_root/staging_dir/host/bin/apk" ]]; then
+            echo "部分解压后找不到 apk，改为完整解压"
+            rm -rf "$root"
+            mkdir -p "$root"
+            sdk_root=''
+          fi
+        fi
+
+        if [[ -z "$sdk_root" ]]; then
+          tar --zstd -xf "$archive" -C "$root"
+          sdk_root="$(find_root)"
+        fi
+
+        [[ -n "$sdk_root" ]] || { echo "::error::解压后找不到 SDK 目录"; exit 1; }
+        echo "SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+        echo "sdk_root=$sdk_root" >> "$GITHUB_OUTPUT"
