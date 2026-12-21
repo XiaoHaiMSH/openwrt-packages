@@ -10,7 +10,7 @@ SYNC_TARGET="${SYNC_TARGET:-all}"
 UPSTREAMS=(
 	"adguardhome|https://github.com/stevenjoezhang/luci-app-adguardhome|dev|luci-app-adguardhome=.@date"
 	"docker|https://github.com/XiaoHaiSly/luci-app-dockerman|main|luci-app-dockerman docker-compose docker dockerd containerd runc tini"
-	"homeproxy|https://github.com/XiaoHaiSly/luci-app-homeproxy|main|luci-app-homeproxy hiddify-core"
+	"homeproxy|https://github.com/XiaoHaiMSH/luci-app-homeproxy|main|luci-app-homeproxy hiddify-core"
 	"lucky|https://github.com/gdy666/luci-app-lucky|main|luci-app-lucky@date lucky"
 	"mosdns|https://github.com/sbwml/luci-app-mosdns|v5|luci-app-mosdns@date mosdns geo2txt"
 	"openlist2|https://github.com/sbwml/luci-app-openlist2|main|luci-app-openlist2@date openlist2"
