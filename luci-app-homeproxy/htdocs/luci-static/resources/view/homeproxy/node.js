@@ -6,13 +6,79 @@
 
 'use strict';
 'require form';
-'require fs';
+'require rpc';
 'require uci';
 'require ui';
 'require view';
 
 'require homeproxy as hp';
 'require tools.widgets as widgets';
+
+const callSubscriptionUpdate = rpc.declare({
+	object: 'luci.homeproxy',
+	method: 'subscription_update',
+	expect: { '': {} }
+});
+
+const callSubscriptionStatus = rpc.declare({
+	object: 'luci.homeproxy',
+	method: 'subscription_status',
+	expect: { '': {} }
+});
+
+/* Follow the background update until it ends, then reload the page */
+function watchSubscriptionUpdate() {
+	const text = E('p', {}, _('Updating subscriptions in the background.'));
+	ui.addNotification(null, text, 'info');
+
+	let failures = 0;
+	const poll = () => new Promise((resolve) => window.setTimeout(resolve, 2000))
+		.then(() => callSubscriptionStatus())
+		.then((res) => {
+			failures = 0;
+			if (res.message)
+				text.textContent = res.message;
+			if (res.running)
+				return poll();
+			if (res.failed)
+				ui.addNotification(null, E('p', _('Failed to update subscriptions, check the log.')), 'danger');
+			else
+				location.reload();
+		})
+		/* The service restarts during the update, tolerate a few lost requests */
+		.catch((err) => {
+			if (++failures < 15)
+				return poll();
+			ui.addNotification(null, E('p', _('An error occurred during updating subscriptions: %s').format(err)), 'danger');
+		});
+
+	return poll();
+}
+
+function formatSubscriptionInfo(value) {
+	let info;
+	try {
+		info = JSON.parse(value);
+	} catch(e) {
+		return null;
+	}
+	if (!info)
+		return null;
+
+	const size = (n) => '%.2f GB'.format(n / 1073741824);
+	const used = (info.upload || 0) + (info.download || 0);
+	const parts = [];
+
+	if (info.total)
+		parts.push(_('Used %s of %s').format(size(used), size(info.total)),
+			_('Remaining %s').format(size(Math.max(info.total - used, 0))));
+	else if (used)
+		parts.push(_('Used %s').format(size(used)));
+	if (info.expire)
+		parts.push(_('Expires %s').format(new Date(info.expire * 1000).toLocaleDateString()));
+
+	return parts.join(' · ') || null;
+}
 
 function allowInsecureConfirm(ev, _section_id, value) {
 	if (value === '1' && !confirm(_('Are you sure to allow insecure?')))
@@ -1824,6 +1890,99 @@ function renderNodeSettings(section, data, features, main_node, routing_mode) {
 	return s;
 }
 
+/* One row per subscription: name + URL, stored as "URL#name" so that the
+   update script (which strips the fragment) and existing configs keep working. */
+const SubscriptionList = form.Value.extend({
+	__name__: 'CBI.SubscriptionList',
+
+	splitEntry(entry) {
+		const pos = entry.indexOf('#');
+		if (pos < 0)
+			return { name: '', url: entry };
+
+		let name = entry.slice(pos + 1);
+		try {
+			name = decodeURIComponent(name);
+		} catch(e) {}
+
+		return { name: name, url: entry.slice(0, pos) };
+	},
+
+	renderRow(entry) {
+		const item = this.splitEntry(entry);
+		const row = E('div', { 'class': 'sub-row', 'style': 'display:flex;flex-wrap:wrap;gap:.5em;margin-bottom:.5em' }, [
+			E('input', { 'type': 'text', 'class': 'cbi-input-text sub-name', 'style': 'flex:1 1 8em',
+				'placeholder': _('Name (optional)'), 'value': item.name }),
+			E('input', { 'type': 'text', 'class': 'cbi-input-text sub-url', 'style': 'flex:4 1 18em',
+				'placeholder': 'https://', 'value': item.url }),
+			E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-remove',
+				'click': () => row.remove() }, [ _('Delete') ])
+		]);
+
+		const info = item.url && formatSubscriptionInfo(uci.get('homeproxy', 'subscription',
+			'info_' + hp.calcStringMD5(item.url).slice(0, 16)));
+		if (info)
+			row.appendChild(E('small', { 'style': 'flex-basis:100%' }, [ info ]));
+
+		return row;
+	},
+
+	renderWidget(section_id, option_index, cfgvalue) {
+		const list = E('div', {}, L.toArray(cfgvalue).map((entry) => this.renderRow(entry)));
+		if (!list.firstChild)
+			list.appendChild(this.renderRow(''));
+
+		return E('div', { 'id': this.cbid(section_id) }, [
+			list,
+			E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-add',
+				'click': () => list.appendChild(this.renderRow('')) }, [ _('Add') ])
+		]);
+	},
+
+	formvalue(section_id) {
+		const node = this.map.findElement('id', this.cbid(section_id));
+		if (!node)
+			return null;
+
+		return Array.from(node.querySelectorAll('.sub-row')).map((row) => {
+			const name = row.querySelector('.sub-name').value.trim(),
+			      url = row.querySelector('.sub-url').value.trim().replace(/#.*$/, '');
+
+			return (url || name) ? url + (name ? '#' + encodeURIComponent(name) : '') : null;
+		}).filter((entry) => entry !== null);
+	},
+
+	parse(section_id) {
+		const value = this.formvalue(section_id);
+		if (value === null)
+			return Promise.resolve();
+
+		const seen = {};
+		for (let entry of value) {
+			const url = this.splitEntry(entry).url;
+			let valid = false;
+			try {
+				valid = !!new URL(url).hostname;
+			} catch(e) {}
+
+			if (!valid || seen[url])
+				return Promise.reject(new TypeError(!valid ?
+					_('Expecting: %s').format(_('valid URL')) :
+					_('Duplicate subscription URL.')));
+			seen[url] = true;
+		}
+
+		if (JSON.stringify(value) !== JSON.stringify(L.toArray(this.cfgvalue(section_id)))) {
+			if (value.length)
+				this.write(section_id, value);
+			else
+				this.remove(section_id);
+		}
+
+		return Promise.resolve();
+	}
+});
+
 return view.extend({
 	load() {
 		return Promise.all([
@@ -1994,22 +2153,8 @@ return view.extend({
 			_('Update subscriptions via proxy.'));
 		o.rmempty = false;
 
-		o = s.taboption('subscription', form.DynamicList, 'subscription_url', _('Subscription URL-s'),
+		o = s.taboption('subscription', SubscriptionList, 'subscription_url', _('Subscriptions'),
 			_('Support Hysteria, Shadowsocks, Trojan, v2rayN (VMess), and XTLS (VLESS) online configuration delivery standard.'));
-		o.validate = function(section_id, value) {
-			if (section_id && value) {
-				try {
-					let url = new URL(value);
-					if (!url.hostname)
-						return _('Expecting: %s').format(_('valid URL'));
-				}
-				catch(e) {
-					return _('Expecting: %s').format(_('valid URL'));
-				}
-			}
-
-			return true;
-		}
 
 		o = s.taboption('subscription', form.ListValue, 'filter_nodes', _('Filter nodes'),
 			_('Drop/keep specific nodes from subscriptions.'));
@@ -2024,8 +2169,9 @@ return view.extend({
 		o.depends({'filter_nodes': 'disabled', '!reverse': true});
 		o.rmempty = false;
 
-		o = s.taboption('subscription', form.Value, 'user_agent', _('User-Agent'));
-		o.placeholder = 'Wget/1.21 (HomeProxy, like v2rayN)';
+		o = s.taboption('subscription', form.DynamicList, 'user_agent', _('User-Agent'),
+			_('Tried from top to bottom until one returns usable nodes, then common clients are tried. The last successful one goes first.'));
+		o.placeholder = 'HomeProxy';
 
 		o = s.taboption('subscription', form.Flag, 'allow_insecure', _('Allow insecure'),
 			_('Allow insecure connection by default when add nodes from subscriptions.') +
@@ -2061,13 +2207,15 @@ return view.extend({
 			}
 		}
 		o.onclick = function() {
-			return fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.uc').then((res) => {
-				return location.reload();
-			}).catch((err) => {
+			return callSubscriptionUpdate().then(watchSubscriptionUpdate).catch((err) => {
 				ui.addNotification(null, E('p', _('An error occurred during updating subscriptions: %s').format(err)));
-				return this.map.reset();
 			});
 		}
+		/* Keep showing the progress when the page is reopened */
+		L.resolveDefault(callSubscriptionStatus(), {}).then((res) => {
+			if (res.running)
+				watchSubscriptionUpdate();
+		});
 
 		o = s.taboption('subscription', form.Button, '_remove_subscriptions', _('Remove all nodes from subscriptions'));
 		o.inputstyle = 'reset';

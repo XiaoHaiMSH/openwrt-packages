@@ -3363,3 +3363,36 @@ msgstr ""
 #: htdocs/luci-static/resources/view/homeproxy/node.js
 msgid "number or range"
 msgstr ""
+
+msgid "Name (optional)"
+msgstr ""
+
+msgid "Duplicate subscription URL."
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Add"
+msgstr ""
+
+msgid "Updating subscriptions in the background."
+msgstr ""
+
+msgid "Failed to update subscriptions, check the log."
+msgstr ""
+
+msgid "Used %s of %s"
+msgstr ""
+
+msgid "Remaining %s"
+msgstr ""
+
+msgid "Used %s"
+msgstr ""
+
+msgid "Expires %s"
+msgstr ""
+
+msgid "Tried from top to bottom until one returns usable nodes, then common clients are tried. The last successful one goes first."
+msgstr ""

@@ -4056,3 +4056,36 @@ msgstr "会替换固定 uTLS 指纹自带的填充扩展；没有固定指纹时
 #: htdocs/luci-static/resources/view/homeproxy/node.js
 msgid "number or range"
 msgstr "数字或范围"
+
+msgid "Name (optional)"
+msgstr "名称（可选）"
+
+msgid "Duplicate subscription URL."
+msgstr "订阅链接重复。"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Add"
+msgstr "添加"
+
+msgid "Updating subscriptions in the background."
+msgstr "正在后台更新订阅。"
+
+msgid "Failed to update subscriptions, check the log."
+msgstr "订阅更新失败，请查看日志。"
+
+msgid "Used %s of %s"
+msgstr "已用 %s / 共 %s"
+
+msgid "Remaining %s"
+msgstr "剩余 %s"
+
+msgid "Used %s"
+msgstr "已用 %s"
+
+msgid "Expires %s"
+msgstr "%s 到期"
+
+msgid "Tried from top to bottom until one returns usable nodes, then common clients are tried. The last successful one goes first."
+msgstr "从上到下依次尝试，直到返回可用节点；之后再尝试常见客户端。上次成功的会优先使用。"

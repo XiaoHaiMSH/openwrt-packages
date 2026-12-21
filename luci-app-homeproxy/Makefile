@@ -8,6 +8,7 @@ LUCI_TITLE:=The modern ImmortalWrt proxy platform for ARM64/AMD64. Powered by Hi
 LUCI_PKGARCH:=all
 LUCI_DEPENDS:= \
 	+hiddify-core \
+	+curl \
 	+firewall4 \
 	+flock \
 	+kmod-nft-tproxy \

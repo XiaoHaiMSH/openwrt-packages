@@ -631,6 +631,27 @@ const methods = {
 			const exit_code = system(`${HP_DIR}/scripts/update_resources.sh ${shellquote(type)}`);
 			return { status: exit_code };
 		}
+	},
+
+	subscription_update: {
+		call: function() {
+			system(`${HP_DIR}/scripts/update_subscriptions.sh </dev/null >/dev/null 2>&1 &`);
+			return { result: true };
+		}
+	},
+	subscription_status: {
+		call: function() {
+			const running = system(`mkdir -p ${RUN_DIR}; flock -n ${RUN_DIR}/subscription.lock true`) !== 0;
+			const lines = filter(split(readfile(`${RUN_DIR}/homeproxy.log`) || '', '\n'),
+				(l) => index(l, '[SUBSCRIBE]') >= 0);
+			const rc = trim(readfile(`${RUN_DIR}/subscription.rc`) || '');
+
+			return {
+				running: running,
+				message: lines[length(lines) - 1] || '',
+				failed: !running && rc !== '' && rc !== '0'
+			};
+		}
 	}
 };
 
