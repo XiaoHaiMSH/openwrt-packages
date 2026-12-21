@@ -427,6 +427,70 @@ const methods = {
 		}
 	},
 
+	node_latency_test: {
+		args: { node: 'node' },
+		call: function(req) {
+			const node = req.args?.node;
+
+			if (!node || !match(node, /^[A-Za-z0-9_]+$/))
+				return { error: 'invalid_node' };
+
+			/* one test at a time: fixed port, temporary core instance */
+			const port = 19190;
+			const url = `http://127.0.0.1:${port}/proxies/probe/delay?timeout=5000&url=https%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204`;
+			const script = `
+d=/var/run/homeproxy/latency-test
+mkdir -p /var/run/homeproxy
+if ! mkdir "$d" 2>/dev/null; then
+	owner=$(cat "$d/owner" 2>/dev/null)
+	# still running, or just created and the owner is not written yet
+	if [ -n "$owner" ]; then
+		kill -0 $owner 2>/dev/null && { echo busy; exit; }
+	elif [ -z "$(find "$d" -maxdepth 0 -mmin +1)" ]; then
+		echo busy; exit
+	fi
+	# stale lock: stop the orphaned core, but only if the pid is still ours
+	old=$(cat "$d/core" 2>/dev/null)
+	[ -n "$old" ] && grep -q latency-test "/proc/$old/cmdline" 2>/dev/null && kill $old
+	rm -rf "$d"
+	mkdir "$d" 2>/dev/null || { echo busy; exit; }
+fi
+echo $$ > "$d/owner"
+pid=
+trap '[ -n "$pid" ] && kill $pid 2>/dev/null; rm -rf "$d"' EXIT
+trap 'exit' INT TERM HUP
+ucode -S /etc/homeproxy/scripts/generate_client.uc latency-test ${node} ${port} "$d/c.json" >/dev/null 2>&1 || { echo config_failed; exit; }
+cd "$d"
+${PROG} srun --config "$d/c.json" >"$d/log" 2>&1 &
+pid=$!
+echo $pid > "$d/core"
+i=0
+while [ $i -lt 5 ]; do
+	sleep 1
+	wget -T 1 -q -O - http://127.0.0.1:${port}/version >/dev/null 2>&1 && break
+	i=$((i+1))
+done
+if [ $i -ge 5 ]; then
+	echo start_failed
+	tail -n 5 "$d/log" | sed 's/^/[latency-test] /' >> /var/run/homeproxy/homeproxy.log
+	exit
+fi
+timeout 7 wget -q -O - '${url}' 2>/dev/null || echo test_failed
+`;
+			const fd = popen(script);
+			if (!fd)
+				return { error: 'exec_failed' };
+
+			const out = trim(fd.read('all') || '');
+			fd.close();
+
+			let delay = null;
+			try { delay = json(out)?.delay; } catch (e) {}
+
+			return (delay > 0) ? { delay } : { error: match(out, /^[a-z_]+$/) ? out : 'test_failed' };
+		}
+	},
+
 	current_node_get: {
 		call: function() {
 			const uci = cursor();

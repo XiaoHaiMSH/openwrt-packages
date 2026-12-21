@@ -3394,5 +3394,8 @@ msgstr ""
 msgid "Expires %s"
 msgstr ""
 
-msgid "Tried from top to bottom until one returns usable nodes, then common clients are tried. The last successful one goes first."
+msgid "Subscription name"
+msgstr ""
+
+msgid "Subscription URL"
 msgstr ""

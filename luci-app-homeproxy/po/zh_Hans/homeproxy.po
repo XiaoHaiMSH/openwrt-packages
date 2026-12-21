@@ -4087,5 +4087,26 @@ msgstr "已用 %s"
 msgid "Expires %s"
 msgstr "%s 到期"
 
-msgid "Tried from top to bottom until one returns usable nodes, then common clients are tried. The last successful one goes first."
-msgstr "从上到下依次尝试，直到返回可用节点；之后再尝试常见客户端。上次成功的会优先使用。"
+msgid "Subscription name"
+msgstr "订阅名称"
+
+msgid "Subscription URL"
+msgstr "订阅链接"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Testing..."
+msgstr "测试中..."
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Test current list"
+msgstr "测试当前列表"
+
+msgid "Stop"
+msgstr "停止"

@@ -518,10 +518,11 @@ function parse_uri(uri) {
 	return config;
 }
 
-/* Download, decoding and User-Agent probing */
-const FALLBACK_USER_AGENTS = ['HomeProxy', 'sing-box/1.12.0', 'mihomo/1.19.0', 'clash.meta', 'v2rayN/7.0'];
+/* Download and decoding */
 
-function fetch_url(url, ua) {
+function fetch_url(url) {
+	const ua = ((type(user_agent) === 'array') ? user_agent[0] : user_agent) ||
+		'Wget/1.21 (HomeProxy, like v2rayN)';
 	const header_file = `${RUN_DIR}/subscription.header`;
 	unlink(header_file);
 
@@ -590,21 +591,6 @@ function extract_nodes(body) {
 	return split(trim(replace(body, / /g, '_')), '\n');
 }
 
-function user_agent_candidates(remembered) {
-	let result = [], seen = {};
-	const configured = (type(user_agent) === 'array') ? user_agent : [user_agent];
-
-	for (let ua in [remembered, ...configured, ...FALLBACK_USER_AGENTS]) {
-		ua = trim(ua || '');
-		if (ua && !seen[ua]) {
-			seen[ua] = true;
-			push(result, ua);
-		}
-	}
-
-	return result;
-}
-
 /* Upload, download, total and expiry reported by the provider */
 function parse_userinfo(headers) {
 	let value = null;
@@ -626,24 +612,65 @@ function parse_userinfo(headers) {
 	return length(info) ? info : null;
 }
 
-/* Try each User-Agent until one of them returns usable nodes */
-function fetch_subscription(url, hash) {
-	const key = substr(hash, 0, 16),
-	      remembered = uci.get(uciconfig, ucisubscription, `ua_${key}`);
+/* The name a provider announces, as read by most proxy apps */
+function parse_title(headers) {
+	let title = null, filename = null;
 
-	for (let ua in user_agent_candidates(remembered)) {
-		const res = fetch_url(url, ua);
+	for (let line in split(headers, '\n')) {
+		let m = match(line, /^profile-title:(.*)$/i);
+		if (m)
+			title = trim(m[1]);
 
-		/* 22 is an HTTP error, anything else will not improve with another UA */
-		if (res.exitcode !== 0 && res.exitcode !== 22) {
-			log(sprintf('Download failed (curl exit code %d).', res.exitcode));
-			break;
+		m = match(line, /^content-disposition:.*filename\*=UTF-8''([^;]+)/i);
+		if (m)
+			filename = urldecode(trim(m[1]));
+		else if ((m = match(line, /^content-disposition:.*filename="?([^";]+)/i)))
+			filename = filename || trim(m[1]);
+	}
+
+	if (title && match(title, /^base64:/))
+		title = decodeBase64Str(substr(title, 7));
+
+	title = title || (filename ? replace(filename, /\.(ya?ml|txt|json|conf)$/i, '') : null);
+
+	return trim(title || '') || null;
+}
+
+function main() {
+	if (via_proxy !== '1') {
+		log('Stopping service...');
+		service_action('stop');
+	}
+
+	for (let url in subscription_urls) {
+		url = replace(url, /#.*$/, '');
+		const groupHash = md5(url);
+		node_cache[groupHash] = {};
+		const label_occurrences = {};
+
+		const res = fetch_url(url);
+		if (res.exitcode !== 0 || !res.body) {
+			log(sprintf('Failed to fetch resources from %s (curl exit code %d).', url, res.exitcode));
+			continue;
 		}
 
-		let nodes = [], configs = [];
-		if (res.exitcode === 0 && res.body)
-			nodes = extract_nodes(res.body);
-		for (let config in result.configs) {
+		const nodes = extract_nodes(res.body);
+		const info = parse_userinfo(res.headers);
+		if (info)
+			uci.set(uciconfig, ucisubscription, `info_${substr(groupHash, 0, 16)}`, sprintf('%J', info));
+
+		const title = parse_title(res.headers);
+		if (title)
+			uci.set(uciconfig, ucisubscription, `title_${substr(groupHash, 0, 16)}`, title);
+
+		let count = 0;
+		for (let node in nodes) {
+			let config;
+			if (!isEmpty(node))
+				config = parse_uri(node);
+			if (isEmpty(config))
+				continue;
+
 			const label = config.label;
 			config.label = null;
 			const confHash = md5(sprintf('%J', config));
@@ -682,7 +709,7 @@ function fetch_subscription(url, hash) {
 		if (count == 0)
 			log(sprintf('No valid node found in %s.', url));
 		else
-			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, result.total, url));
+			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
 	}
 
 	/* Forget what was recorded for removed subscriptions */
@@ -690,8 +717,8 @@ function fetch_subscription(url, hash) {
 	for (let url in subscription_urls)
 		keep[substr(md5(replace(url, /#.*$/, '')), 0, 16)] = true;
 	for (let option in keys(uci.get_all(uciconfig, ucisubscription) || {})) {
-		const m = match(option, /^(ua|info)_([0-9a-f]+)$/);
-		if (m && !keep[m[2]])
+		const m = match(option, /^(info|title)_([0-9a-f]+)$/);
+		if ((m && !keep[m[2]]) || match(option, /^ua_[0-9a-f]+$/))
 			uci.delete(uciconfig, ucisubscription, option);
 	}
 	uci.commit(uciconfig);
@@ -788,10 +815,12 @@ function fetch_subscription(url, hash) {
 	log('Successfully updated subscriptions.');
 }
 
+/* exit() stays outside of try, so that it cannot be caught */
+let succeeded = true;
+
 if (!isEmpty(subscription_urls))
 	try {
-		if (call(main) === false)
-			exit(1);
+		succeeded = (call(main) !== false);
 	} catch(e) {
 		log('[FATAL ERROR] An error occurred during updating subscriptions:');
 		log(sprintf('%s: %s', e.type, e.message));
@@ -800,5 +829,8 @@ if (!isEmpty(subscription_urls))
 		log('Restarting service...');
 		service_action('stop');
 		service_action('start');
-		exit(1);
+		succeeded = false;
 	}
+
+if (!succeeded)
+	exit(1);
