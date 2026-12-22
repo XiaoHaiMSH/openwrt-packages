@@ -6,79 +6,13 @@
 
 'use strict';
 'require form';
-'require rpc';
+'require fs';
 'require uci';
 'require ui';
 'require view';
 
 'require homeproxy as hp';
 'require tools.widgets as widgets';
-
-const callSubscriptionUpdate = rpc.declare({
-	object: 'luci.homeproxy',
-	method: 'subscription_update',
-	expect: { '': {} }
-});
-
-const callSubscriptionStatus = rpc.declare({
-	object: 'luci.homeproxy',
-	method: 'subscription_status',
-	expect: { '': {} }
-});
-
-/* Follow the background update until it ends, then reload the page */
-function watchSubscriptionUpdate() {
-	const text = E('p', {}, _('Updating subscriptions in the background.'));
-	ui.addNotification(null, text, 'info');
-
-	let failures = 0;
-	const poll = () => new Promise((resolve) => window.setTimeout(resolve, 2000))
-		.then(() => callSubscriptionStatus())
-		.then((res) => {
-			failures = 0;
-			if (res.message)
-				text.textContent = res.message;
-			if (res.running)
-				return poll();
-			if (res.failed)
-				ui.addNotification(null, E('p', _('Failed to update subscriptions, check the log.')), 'danger');
-			else
-				location.reload();
-		})
-		/* The service restarts during the update, tolerate a few lost requests */
-		.catch((err) => {
-			if (++failures < 15)
-				return poll();
-			ui.addNotification(null, E('p', _('An error occurred during updating subscriptions: %s').format(err)), 'danger');
-		});
-
-	return poll();
-}
-
-function formatSubscriptionInfo(value) {
-	let info;
-	try {
-		info = JSON.parse(value);
-	} catch(e) {
-		return null;
-	}
-	if (!info)
-		return null;
-
-	const size = (n) => '%.2f GB'.format(n / 1073741824);
-	const used = (info.upload || 0) + (info.download || 0);
-	const parts = [];
-
-	if (info.total)
-		parts.push(_('Used %s of %s').format(size(used), size(info.total)),
-			_('Remaining %s').format(size(Math.max(info.total - used, 0))));
-	else if (used)
-		parts.push(_('Used %s').format(size(used)));
-	if (info.expire)
-		parts.push(_('Expires %s').format(new Date(info.expire * 1000).toLocaleDateString()));
-
-	return parts.join(' · ') || null;
-}
 
 function allowInsecureConfirm(ev, _section_id, value) {
 	if (value === '1' && !confirm(_('Are you sure to allow insecure?')))
@@ -574,64 +508,6 @@ function parseShareLink(uri, features) {
 	return config;
 }
 
-const callNodeLatencyTest = rpc.declare({
-	object: 'luci.homeproxy',
-	method: 'node_latency_test',
-	params: ['node'],
-	expect: { '': {} }
-});
-
-/* Results are kept in the browser so that they survive a page reload */
-const latencyKey = 'homeproxy.latency';
-
-/* The backend runs one test at a time, so queue all requests */
-let latencyQueue = Promise.resolve();
-
-function loadNodeLatency() {
-	try {
-		return JSON.parse(localStorage.getItem(latencyKey)) || {};
-	} catch (e) {
-		return {};
-	}
-}
-
-function saveNodeLatency(section_id, result) {
-	try {
-		const all = loadNodeLatency();
-		all[section_id] = result;
-		localStorage.setItem(latencyKey, JSON.stringify(all));
-	} catch (e) {}
-}
-
-function showNodeLatency(button, result) {
-	if (!result) {
-		button.textContent = _('Test');
-		return;
-	}
-
-	button.textContent = result.delay ? '%d ms'.format(result.delay) : _('Failed');
-	button.title = [ new Date(result.time).toLocaleString(), result.error ].filter(Boolean).join(' ');
-}
-
-function testNodeLatency(button) {
-	const section_id = button.getAttribute('data-latency');
-
-	button.disabled = true;
-	button.textContent = _('Testing...');
-
-	latencyQueue = latencyQueue.then(() => callNodeLatencyTest(section_id))
-		.then((res) => ({ delay: res.delay, error: res.error || (res.delay ? null : 'no_result') }))
-		.catch((err) => ({ error: String(err) }))
-		.then((result) => {
-			result.time = Date.now();
-			saveNodeLatency(section_id, result);
-			showNodeLatency(button, result);
-			button.disabled = false;
-		});
-
-	return latencyQueue;
-}
-
 function renderNodeSettings(section, data, features, main_node, routing_mode) {
 	let s = section, o;
 	s.rowcolors = true;
@@ -639,59 +515,6 @@ function renderNodeSettings(section, data, features, main_node, routing_mode) {
 	s.nodescriptions = true;
 	s.modaltitle = L.bind(hp.loadModalTitle, this, _('Node'), _('Add a node'), data[0]);
 	s.sectiontitle = L.bind(hp.loadDefaultLabel, this, data[0]);
-
-	o = s.option(form.Button, '_latency', _('Latency'));
-	o.editable = true;
-	o.modalonly = false;
-	o.renderWidget = function(section_id) {
-		const button = E('button', {
-			'class': 'cbi-button cbi-button-action',
-			'data-latency': section_id,
-			'click': (ev) => {
-				ev.preventDefault();
-				return testNodeLatency(ev.currentTarget);
-			}
-		});
-
-		showNodeLatency(button, loadNodeLatency()[section_id]);
-
-		return button;
-	};
-
-	/* "Test current list" above each node table */
-	const renderContents = s.renderContents;
-	s.renderContents = function(...args) {
-		const content = renderContents.apply(this, args);
-		const bulk = E('button', { 'class': 'cbi-button cbi-button-action' }, [ _('Test current list') ]);
-		let running = false, stop = false;
-
-		bulk.addEventListener('click', async (ev) => {
-			ev.preventDefault();
-
-			if (running) {
-				stop = true;
-				bulk.disabled = true;
-				return;
-			}
-
-			running = true;
-			stop = false;
-
-			const buttons = Array.from(content.querySelectorAll('button[data-latency]'));
-			for (let i = 0; i < buttons.length && !stop && content.isConnected; i++) {
-				bulk.textContent = '%s (%d/%d)'.format(_('Stop'), i + 1, buttons.length);
-				await testNodeLatency(buttons[i]);
-			}
-
-			running = false;
-			bulk.disabled = false;
-			bulk.textContent = _('Test current list');
-		});
-
-		content.insertBefore(E('div', { 'style': 'margin-bottom: .5em' }, [ bulk ]), content.firstChild);
-
-		return content;
-	};
 
 	if (routing_mode !== 'custom') {
 		o = s.option(form.Button, '_apply', _('Apply'));
@@ -2001,126 +1824,6 @@ function renderNodeSettings(section, data, features, main_node, routing_mode) {
 	return s;
 }
 
-/* One row per subscription: name + URL, stored as "URL#name" so that the
-   update script (which strips the fragment) and existing configs keep working. */
-const SubscriptionList = form.Value.extend({
-	__name__: 'CBI.SubscriptionList',
-
-	splitEntry(entry) {
-		const pos = entry.indexOf('#');
-		if (pos < 0)
-			return { name: '', url: entry };
-
-		let name = entry.slice(pos + 1);
-		try {
-			name = decodeURIComponent(name);
-		} catch(e) {}
-
-		return { name: name, url: entry.slice(0, pos) };
-	},
-
-	/* Name / URL columns under a header, "-" removes a row, "+" adds the typed one */
-	renderWidget(section_id, option_index, cfgvalue) {
-		const rowStyle = 'display:grid;grid-template-columns:minmax(6em,13em) minmax(8em,1fr) 3em;gap:.3em .4em;align-items:center';
-		const input = (cls, value) => E('input', { 'type': 'text', 'class': 'cbi-input-text ' + cls,
-			'value': value, 'style': 'width:100%;min-width:0;box-sizing:border-box' });
-		const button = (cls, text, click) => E('button', { 'type': 'button', 'class': 'cbi-button ' + cls,
-			'style': 'width:100%;min-width:0;box-sizing:border-box', 'click': click }, [ text ]);
-
-		const newName = input('sub-name', ''),
-		      newUrl = input('sub-url', '');
-		const newRow = E('div', { 'class': 'sub-row', 'style': rowStyle }, [
-			newName, newUrl,
-			button('cbi-button-add', '+', () => {
-				if (!newUrl.value.trim()) {
-					newUrl.focus();
-					return;
-				}
-				addRow(newName.value.trim(), newUrl.value.trim());
-				newName.value = newUrl.value = '';
-				newName.focus();
-			})
-		]);
-
-		const body = E('div', { 'style': 'display:flex;flex-direction:column;gap:.3em' }, [ newRow ]);
-
-		const addRow = (name, url) => {
-			const nameInput = input('sub-name', name);
-			nameInput.placeholder = (url && uci.get('homeproxy', 'subscription',
-				'title_' + hp.calcStringMD5(url).slice(0, 16))) || '';
-
-			const row = E('div', { 'class': 'sub-row', 'style': rowStyle }, [
-				nameInput, input('sub-url', url),
-				button('cbi-button-remove', '-', () => row.remove())
-			]);
-
-			const info = url && formatSubscriptionInfo(uci.get('homeproxy', 'subscription',
-				'info_' + hp.calcStringMD5(url).slice(0, 16)));
-			if (info)
-				row.appendChild(E('small', { 'style': 'grid-column:1 / -1' }, [ info ]));
-
-			body.insertBefore(row, newRow);
-		};
-
-		for (let entry of L.toArray(cfgvalue)) {
-			const item = this.splitEntry(entry);
-			addRow(item.name, item.url);
-		}
-
-		return E('div', { 'id': this.cbid(section_id), 'style': 'width:min(100%,44em)' }, [
-			E('div', { 'style': rowStyle }, [
-				E('small', {}, [ _('Subscription name') ]),
-				E('small', {}, [ _('Subscription URL') ]),
-				E('span')
-			]),
-			body
-		]);
-	},
-
-	formvalue(section_id) {
-		const node = this.map.findElement('id', this.cbid(section_id));
-		if (!node)
-			return null;
-
-		return Array.from(node.querySelectorAll('.sub-row')).map((row) => {
-			const name = row.querySelector('.sub-name').value.trim(),
-			      url = row.querySelector('.sub-url').value.trim().replace(/#.*$/, '');
-
-			return (url || name) ? url + (name ? '#' + encodeURIComponent(name) : '') : null;
-		}).filter((entry) => entry !== null);
-	},
-
-	parse(section_id) {
-		const value = this.formvalue(section_id);
-		if (value === null)
-			return Promise.resolve();
-
-		const seen = {};
-		for (let entry of value) {
-			const url = this.splitEntry(entry).url;
-			let valid = false;
-			try {
-				valid = !!new URL(url).hostname;
-			} catch(e) {}
-
-			if (!valid || seen[url])
-				return Promise.reject(new TypeError(!valid ?
-					_('Expecting: %s').format(_('valid URL')) :
-					_('Duplicate subscription URL.')));
-			seen[url] = true;
-		}
-
-		if (JSON.stringify(value) !== JSON.stringify(L.toArray(this.cfgvalue(section_id)))) {
-			if (value.length)
-				this.write(section_id, value);
-			else
-				this.remove(section_id);
-		}
-
-		return Promise.resolve();
-	}
-});
-
 return view.extend({
 	load() {
 		return Promise.all([
@@ -2140,8 +1843,7 @@ return view.extend({
 		for (let suburl of (uci.get(data[0], 'subscription', 'subscription_url') || [])) {
 			const url = new URL(suburl);
 			const urlhash = hp.calcStringMD5(suburl.replace(/#.*$/, ''));
-			const title = url.hash ? decodeURIComponent(url.hash.slice(1)) :
-				uci.get(data[0], 'subscription', 'title_' + urlhash.slice(0, 16)) || url.hostname;
+			const title = url.hash ? decodeURIComponent(url.hash.slice(1)) : url.hostname;
 			subinfo.push({ 'hash': urlhash, 'title': title });
 		}
 
@@ -2292,8 +1994,22 @@ return view.extend({
 			_('Update subscriptions via proxy.'));
 		o.rmempty = false;
 
-		o = s.taboption('subscription', SubscriptionList, 'subscription_url', _('Subscriptions'),
+		o = s.taboption('subscription', form.DynamicList, 'subscription_url', _('Subscription URL-s'),
 			_('Support Hysteria, Shadowsocks, Trojan, v2rayN (VMess), and XTLS (VLESS) online configuration delivery standard.'));
+		o.validate = function(section_id, value) {
+			if (section_id && value) {
+				try {
+					let url = new URL(value);
+					if (!url.hostname)
+						return _('Expecting: %s').format(_('valid URL'));
+				}
+				catch(e) {
+					return _('Expecting: %s').format(_('valid URL'));
+				}
+			}
+
+			return true;
+		}
 
 		o = s.taboption('subscription', form.ListValue, 'filter_nodes', _('Filter nodes'),
 			_('Drop/keep specific nodes from subscriptions.'));
@@ -2310,9 +2026,6 @@ return view.extend({
 
 		o = s.taboption('subscription', form.Value, 'user_agent', _('User-Agent'));
 		o.placeholder = 'Wget/1.21 (HomeProxy, like v2rayN)';
-		o.cfgvalue = function(section_id) {
-			return [].concat(uci.get(data[0], section_id, 'user_agent') || [])[0];
-		}
 
 		o = s.taboption('subscription', form.Flag, 'allow_insecure', _('Allow insecure'),
 			_('Allow insecure connection by default when add nodes from subscriptions.') +
@@ -2348,15 +2061,13 @@ return view.extend({
 			}
 		}
 		o.onclick = function() {
-			return callSubscriptionUpdate().then(watchSubscriptionUpdate).catch((err) => {
+			return fs.exec_direct('/etc/homeproxy/scripts/update_subscriptions.sh').then((res) => {
+				return location.reload();
+			}).catch((err) => {
 				ui.addNotification(null, E('p', _('An error occurred during updating subscriptions: %s').format(err)));
+				return this.map.reset();
 			});
 		}
-		/* Keep showing the progress when the page is reopened */
-		L.resolveDefault(callSubscriptionStatus(), {}).then((res) => {
-			if (res.running)
-				watchSubscriptionUpdate();
-		});
 
 		o = s.taboption('subscription', form.Button, '_remove_subscriptions', _('Remove all nodes from subscriptions'));
 		o.inputstyle = 'reset';

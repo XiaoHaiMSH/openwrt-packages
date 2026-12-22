@@ -699,35 +699,6 @@ function generate_outbound(node) {
 
 /* Config helper end */
 
-/* Latency test: write a minimal config holding only one node, then exit.
-   Usage: generate_client.uc latency-test <node> <port> <output> */
-if (ARGV[0] === 'latency-test') {
-	const node = uci.get_all(uciconfig, ARGV[1]);
-
-	if (!node || node['.type'] !== ucinode)
-		exit(1);
-
-	const is_endpoint = (node.type === 'wireguard');
-	const probe = is_endpoint ? generate_endpoint(node) : generate_outbound(node);
-	probe.tag = 'probe';
-
-	const direct = { type: 'direct', tag: 'direct-out', routing_mark: strToInt(self_mark) };
-
-	writefile(ARGV[3], sprintf('%.J\n', removeBlankAttrs({
-		log: { level: 'warn' },
-		dns: { servers: [ { tag: 'default-dns', type: 'udp', server: wan_dns,
-			detour: self_mark ? 'direct-out' : null } ] },
-		outbounds: is_endpoint ? [ direct ] : [ direct, probe ],
-		endpoints: is_endpoint ? [ probe ] : null,
-		route: { final: 'probe', auto_detect_interface: true, default_domain_resolver: 'default-dns' },
-		experimental: {
-			clash_api: { external_controller: `127.0.0.1:${ARGV[2]}` },
-			unified_delay: { enabled: true }
-		}
-	})));
-	exit(0);
-}
-
 const config = {};
 
 function outbound_tag_defined(tag) {

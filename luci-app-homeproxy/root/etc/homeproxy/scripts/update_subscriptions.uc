@@ -8,15 +8,15 @@
 'use strict';
 
 import { md5 } from 'digest';
-import { open, readfile, unlink } from 'fs';
+import { open } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 
 import { urldecode, urlencode } from 'luci.http';
 
 import {
-	decodeBase64Str, getTime, isEmpty, parseURL,
-	reconcileUrltestNodes, validation, shellQuote, executeCommand, HP_DIR, RUN_DIR
+	wGET, decodeBase64Str, getTime, isEmpty, parseURL,
+	reconcileUrltestNodes, validation, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
 import { apply_xhttp_extra, parse_object_node, parse_clash_yaml } from 'subscription_formats';
@@ -518,22 +518,6 @@ function parse_uri(uri) {
 	return config;
 }
 
-/* Download and decoding */
-
-function fetch_url(url) {
-	const ua = ((type(user_agent) === 'array') ? user_agent[0] : user_agent) ||
-		'Wget/1.21 (HomeProxy, like v2rayN)';
-	const header_file = `${RUN_DIR}/subscription.header`;
-	unlink(header_file);
-
-	const res = executeCommand(`/usr/bin/curl -fsSL --connect-timeout 10 --max-time 30 ` +
-		`-D ${shellQuote(header_file)} -A ${shellQuote(ua)} ${shellQuote(url)}`) || {};
-	const headers = readfile(header_file) || '';
-	unlink(header_file);
-
-	return { body: trim(res.stdout || ''), headers: headers, exitcode: res.exitcode };
-}
-
 /* Accept a plain or base64 body in any of the supported formats */
 function extract_nodes(body) {
 	function tag(items, nodetype) {
@@ -591,51 +575,6 @@ function extract_nodes(body) {
 	return split(trim(replace(body, / /g, '_')), '\n');
 }
 
-/* Upload, download, total and expiry reported by the provider */
-function parse_userinfo(headers) {
-	let value = null;
-	for (let line in split(headers, '\n')) {
-		const m = match(line, /^subscription-userinfo:(.*)$/i);
-		if (m)
-			value = trim(m[1]);
-	}
-	if (!value)
-		return null;
-
-	let info = {};
-	for (let item in split(value, ';')) {
-		const m = match(trim(item), /^(upload|download|total|expire)[[:space:]]*=[[:space:]]*([0-9]+)/i);
-		if (m)
-			info[lc(m[1])] = int(m[2]);
-	}
-
-	return length(info) ? info : null;
-}
-
-/* The name a provider announces, as read by most proxy apps */
-function parse_title(headers) {
-	let title = null, filename = null;
-
-	for (let line in split(headers, '\n')) {
-		let m = match(line, /^profile-title:(.*)$/i);
-		if (m)
-			title = trim(m[1]);
-
-		m = match(line, /^content-disposition:.*filename\*=UTF-8''([^;]+)/i);
-		if (m)
-			filename = urldecode(trim(m[1]));
-		else if ((m = match(line, /^content-disposition:.*filename="?([^";]+)/i)))
-			filename = filename || trim(m[1]);
-	}
-
-	if (title && match(title, /^base64:/))
-		title = decodeBase64Str(substr(title, 7));
-
-	title = title || (filename ? replace(filename, /\.(ya?ml|txt|json|conf)$/i, '') : null);
-
-	return trim(title || '') || null;
-}
-
 function main() {
 	if (via_proxy !== '1') {
 		log('Stopping service...');
@@ -648,20 +587,13 @@ function main() {
 		node_cache[groupHash] = {};
 		const label_occurrences = {};
 
-		const res = fetch_url(url);
-		if (res.exitcode !== 0 || !res.body) {
-			log(sprintf('Failed to fetch resources from %s (curl exit code %d).', url, res.exitcode));
+		const res = wGET(url, user_agent);
+		if (isEmpty(res)) {
+			log(sprintf('Failed to fetch resources from %s.', url));
 			continue;
 		}
 
-		const nodes = extract_nodes(res.body);
-		const info = parse_userinfo(res.headers);
-		if (info)
-			uci.set(uciconfig, ucisubscription, `info_${substr(groupHash, 0, 16)}`, sprintf('%J', info));
-
-		const title = parse_title(res.headers);
-		if (title)
-			uci.set(uciconfig, ucisubscription, `title_${substr(groupHash, 0, 16)}`, title);
+		const nodes = extract_nodes(trim(res));
 
 		let count = 0;
 		for (let node in nodes) {
@@ -711,17 +643,6 @@ function main() {
 		else
 			log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
 	}
-
-	/* Forget what was recorded for removed subscriptions */
-	const keep = {};
-	for (let url in subscription_urls)
-		keep[substr(md5(replace(url, /#.*$/, '')), 0, 16)] = true;
-	for (let option in keys(uci.get_all(uciconfig, ucisubscription) || {})) {
-		const m = match(option, /^(info|title)_([0-9a-f]+)$/);
-		if ((m && !keep[m[2]]) || match(option, /^ua_[0-9a-f]+$/))
-			uci.delete(uciconfig, ucisubscription, option);
-	}
-	uci.commit(uciconfig);
 
 	if (isEmpty(node_result)) {
 		log('Failed to update subscriptions: no valid node found.');
@@ -815,12 +736,9 @@ function main() {
 	log('Successfully updated subscriptions.');
 }
 
-/* exit() stays outside of try, so that it cannot be caught */
-let succeeded = true;
-
 if (!isEmpty(subscription_urls))
 	try {
-		succeeded = (call(main) !== false);
+		call(main);
 	} catch(e) {
 		log('[FATAL ERROR] An error occurred during updating subscriptions:');
 		log(sprintf('%s: %s', e.type, e.message));
@@ -829,8 +747,4 @@ if (!isEmpty(subscription_urls))
 		log('Restarting service...');
 		service_action('stop');
 		service_action('start');
-		succeeded = false;
 	}
-
-if (!succeeded)
-	exit(1);
